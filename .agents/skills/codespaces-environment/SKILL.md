@@ -36,3 +36,8 @@ A fresh codespace reaches a passing verify chain from committed config alone.
 - ./dev runs scripts/dev.sh, which builds WASM if missing and installs web deps if missing.
 - scripts/preview.sh rebuilds WASM and dist before serving port 4173.
 - Run bash scripts/memory.sh when ports, tooling, or container state look wrong.
+
+## Token boundary
+
+- If gh works for push but a settings API returns 403, use codespaces-token-access before changing auth.
+- Run bash scripts/api-access.sh; never print token values.

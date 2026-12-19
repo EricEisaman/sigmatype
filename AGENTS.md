@@ -15,3 +15,8 @@
 - Prefer scripts/preview.sh, scripts/verify.sh, scripts/build-wasm.sh, scripts/memory.sh, and scripts/check-live.sh over ad hoc chains.
 - No fakes, fallbacks, or placeholder success. Show real API values or a real error.
 - Fix only the reported issue. Do not guess struct fields; grep definitions first.
+
+## Token and API access
+
+- For gh 403, Pages settings, secrets, environments, or Actions token permission failures, use .agents/skills/codespaces-token-access/SKILL.md.
+- Run bash scripts/api-access.sh for a token-safe diagnosis. Never print token values.

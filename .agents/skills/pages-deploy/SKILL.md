@@ -34,3 +34,8 @@ GitHub Actions builds tested Rust, WASM, and web output, then deploys Pages.
 - To reproduce the production artifact locally, run bash scripts/preview.sh and forward port 4173.
 - After the workflow succeeds, run bash scripts/check-live.sh.
 - Do not treat ./dev as deploy proof; it serves the dev shell, not dist.
+
+## Token boundary
+
+- If configure-pages reports Pages site not found, enable Pages in repo settings; do not broaden workflow token permissions.
+- If the gh Pages API returns 403 integration, use codespaces-token-access and run bash scripts/api-access.sh.

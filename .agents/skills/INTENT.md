@@ -19,3 +19,5 @@ Ambiguity: ask the maintainer one question at a time. Do not guess intent.
 Verification: scripts/verify.sh for the full chain and scripts/e2e.sh
 before deploy. Skills decide when and why; scripts execute repeatable
 commands.
+
+Token boundary: Codespaces push access is not repo admin access. Use the codespaces-token-access skill before retrying forbidden settings APIs or proposing a PAT.

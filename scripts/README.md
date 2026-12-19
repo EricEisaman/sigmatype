@@ -14,6 +14,7 @@ is set.
 | scripts/build-wasm.sh | Build sigma-wasm into web/src/wasm-pkg |
 | scripts/memory.sh | RAM, disk, generated sizes, top processes, listening ports |
 | scripts/check-live.sh | Curl the GitHub Pages URL and assert SigmaType shell markers |
+| scripts/api-access.sh | Token-safe gh auth, repo permission, Pages API, and workflow diagnosis |
 
 Typical human flow from the repo root:
 
