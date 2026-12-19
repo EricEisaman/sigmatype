@@ -1,7 +1,7 @@
 //! SigmaType sigma-model: Font, glyph, contour, anchor, kerning, tags, commands, and undo.
 
 use serde::{Deserialize, Serialize};
-use sigma_geom::Contour;
+use sigma_geom::{Contour, Point, PointKind};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -137,7 +137,15 @@ impl Font {
                 unicodes: Vec::new(),
                 advance: 500,
                 lsb: 0,
-                contours: Vec::new(),
+                contours: vec![Contour::new(
+                    vec![
+                        Point::new(50.0, 0.0, PointKind::Corner),
+                        Point::new(450.0, 0.0, PointKind::Corner),
+                        Point::new(450.0, 700.0, PointKind::Corner),
+                        Point::new(50.0, 700.0, PointKind::Corner),
+                    ],
+                    true,
+                )],
                 components: Vec::new(),
                 anchors: Vec::new(),
             }],
@@ -171,6 +179,59 @@ impl Font {
         id
     }
 
+    pub fn extend_glyph(
+        &mut self,
+        name: impl Into<String>,
+        codepoint: u32,
+        clone_from: Option<GlyphId>,
+    ) -> Result<GlyphId, String> {
+        let name = name.into();
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("glyph name is required".to_string());
+        }
+        if codepoint > 0x10FFFF || (0xD800..=0xDFFF).contains(&codepoint) {
+            return Err(format!("invalid Unicode codepoint U+{codepoint:04X}"));
+        }
+        if self.cmap.contains_key(&codepoint) {
+            return Err(format!("U+{codepoint:04X} is already mapped"));
+        }
+        let source = match clone_from {
+            Some(id) => Some(
+                self.glyphs
+                    .get(id.0 as usize)
+                    .ok_or_else(|| format!("clone source glyph {} does not exist", id.0))?
+                    .clone(),
+            ),
+            None => None,
+        };
+        let id = GlyphId(u32::try_from(self.glyphs.len()).expect("glyph count exceeds u32"));
+        let glyph = if let Some(source) = source {
+            Glyph {
+                name: trimmed.to_string(),
+                unicodes: vec![codepoint],
+                advance: source.advance,
+                lsb: source.lsb,
+                contours: source.contours,
+                components: source.components,
+                anchors: source.anchors,
+            }
+        } else {
+            Glyph {
+                name: trimmed.to_string(),
+                unicodes: vec![codepoint],
+                advance: i16::try_from(self.metrics.units_per_em / 2).unwrap_or(500),
+                lsb: 0,
+                contours: Vec::new(),
+                components: Vec::new(),
+                anchors: Vec::new(),
+            }
+        };
+        self.cmap.insert(codepoint, id);
+        self.glyphs.push(glyph);
+        Ok(id)
+    }
+
     pub fn glyph_for_codepoint(&self, codepoint: u32) -> Option<&Glyph> {
         let id = self.cmap.get(&codepoint)?;
         self.glyphs.get(id.0 as usize)
@@ -189,5 +250,17 @@ mod tests {
         assert_eq!(sigma, GlyphId(1));
         assert_eq!(font.glyph_for_codepoint(0x03A3).unwrap().name, "Sigma");
         assert!(font.glyph_for_codepoint(0x03C3).is_none());
+    }
+
+    #[test]
+    fn extend_glyph_clones_and_rejects_duplicate_codepoint() {
+        let mut font = Font::new("Sigma Scholar");
+        let sigma = font.add_glyph("Sigma", vec![0x03A3], 700);
+        let small_sigma = font
+            .extend_glyph("sigma", 0x03C3, Some(sigma))
+            .expect("extend glyph");
+        assert_eq!(font.glyphs[small_sigma.0 as usize].advance, 700);
+        assert_eq!(font.glyph_for_codepoint(0x03C3).unwrap().name, "sigma");
+        assert!(font.extend_glyph("again", 0x03C3, None).is_err());
     }
 }

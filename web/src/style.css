@@ -163,3 +163,100 @@ canvas {
     border-bottom: 1px solid #1e293b;
   }
 }
+
+
+/* import ui */
+.text-input {
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  background: #0b0e13;
+  color: #f2f5f9;
+  font: inherit;
+}
+
+#font-file {
+  width: 100%;
+  margin-bottom: 10px;
+  color: #cbd5e1;
+  font: inherit;
+  font-size: 14px;
+}
+
+.field-label {
+  display: block;
+  margin: 10px 0 6px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.check-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  color: #cbd5e1;
+  font-size: 14px;
+}
+
+.action-button {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 11px 12px;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: #1d4ed8;
+  color: #ffffff;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
+
+.action-button.secondary {
+  border-color: #334155;
+  background: #111827;
+  color: #cbd5e1;
+}
+
+.warnings {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: #fbbf24;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.glyph-list {
+  max-height: 360px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.stage {
+  position: relative;
+}
+
+.selected-info {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  max-width: calc(100% - 32px);
+  padding: 8px 10px;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  background: rgba(15, 20, 29, 0.92);
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+body.drag-over main {
+  outline: 2px dashed #38bdf8;
+  outline-offset: -8px;
+}
+
+dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}

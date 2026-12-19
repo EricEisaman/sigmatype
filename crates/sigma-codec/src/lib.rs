@@ -3,6 +3,9 @@
 use sigma_model::Font;
 use std::fmt;
 
+pub mod import;
+pub use import::{ImportError, ImportReport, import_font};
+
 pub const MAGIC: [u8; 4] = *b"SIGT";
 pub const SCHEMA_VERSION: u16 = 1;
 const HEADER_LEN: usize = 4 + 2 + 4 + 4;

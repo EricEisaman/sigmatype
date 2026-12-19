@@ -37,3 +37,11 @@
 
 - For blocked work, bugs, decisions, or follow-ups that need durable tracking, use .agents/skills/github-issues/SKILL.md.
 - Search existing issues before creating one. Close only with commit and verification evidence.
+
+## Font design best practices
+
+Use .agents/skills/font-design-best-practices/SKILL.md for coverage, metrics, naming, outlines, spacing, kerning, components, OpenType features, proofing, family QA, import, export, and release work. Map each feature to the 10 practices, state remaining gaps, and track gaps in GitHub issues instead of hiding them.
+
+## MCP integration
+
+Use .agents/skills/mcp-integration/SKILL.md for agent tools, browser bridge, agent manifest, stable 【entity-GitHub¦canonical_name=GitHub】 Pages agent assets, local MCP server, and MCP smoke tests. 【entity-GitHub¦canonical_name=GitHub】 Pages is static: it publishes app and WASM assets, while MCP transport runs locally or on a real hosted server.

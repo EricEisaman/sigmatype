@@ -10,6 +10,9 @@ description = "JavaScript API and WASM memory handoff."
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sigma-geom.workspace = true
 sigma-codec.workspace = true
 sigma-export.workspace = true
 sigma-model.workspace = true
