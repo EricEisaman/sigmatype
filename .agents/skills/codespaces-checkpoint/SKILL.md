@@ -36,3 +36,8 @@ No work exists only inside one codespace volume.
 - Run ./e2e before pushing a deploy change.
 - When a script changes, update the relevant skill and AGENTS.md in the same checkpoint.
 - Confirm new shell scripts stage as mode 100755 in git diff --cached --summary.
+
+## Issue handoff
+
+- If a checkpoint is blocked or a follow-up is out of scope, use github-issues instead of leaving it only in chat.
+- When closing an issue from a checkpoint, cite the commit and verification command.

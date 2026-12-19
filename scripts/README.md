@@ -15,6 +15,7 @@ is set.
 | scripts/memory.sh | RAM, disk, generated sizes, top processes, listening ports |
 | scripts/check-live.sh | Curl the GitHub Pages URL and assert SigmaType shell markers |
 | scripts/api-access.sh | Token-safe gh auth, repo permission, Pages API, and workflow diagnosis |
+| scripts/issues.sh | Read-only issue list, search, view, and label helper |
 
 Typical human flow from the repo root:
 

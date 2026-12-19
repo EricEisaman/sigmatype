@@ -21,3 +21,5 @@ before deploy. Skills decide when and why; scripts execute repeatable
 commands.
 
 Token boundary: Codespaces push access is not repo admin access. Use the codespaces-token-access skill before retrying forbidden settings APIs or proposing a PAT.
+
+Issue tracking: use github-issues for blocked work, bugs, decisions, and follow-ups that must survive the session. Search before creating and close only with evidence.

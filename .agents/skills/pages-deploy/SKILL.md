@@ -39,3 +39,8 @@ GitHub Actions builds tested Rust, WASM, and web output, then deploys Pages.
 
 - If configure-pages reports Pages site not found, enable Pages in repo settings; do not broaden workflow token permissions.
 - If the gh Pages API returns 403 integration, use codespaces-token-access and run bash scripts/api-access.sh.
+
+## Issue handoff
+
+- If deploy is blocked by Pages settings or token access, use github-issues to record the workflow run ID and api-access summary.
+- Never paste token values into an issue.

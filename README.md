@@ -1,15 +1,149 @@
-# sigmatype
+# SigmaType
 
-## Development
+[![Deploy to 【entity-GitHub¦canonical_name=GitHub】 Pages](https://github.com/EricEisaman/sigmatype/actions/workflows/deploy.yml/badge.svg)](https://github.com/EricEisaman/sigmatype/actions/workflows/deploy.yml) [![Rust WASM](https://img.shields.io/badge/Rust-WASM-dea584?logo=rust)](https://www.rust-lang.org/) [![TypeScript Vite](https://img.shields.io/badge/TypeScript-Vite-3178c6?logo=typescript)](https://vite.dev/) [![【entity-GitHub¦canonical_name=GitHub】 Pages](https://img.shields.io/badge/GitHub_Pages-Actions-222222?logo=github)](https://ericeisaman.github.io/sigmatype/) [![License](https://img.shields.io/badge/License-see_LICENSE-lightgrey)](LICENSE)
 
-Start the dev server in GitHub Codespaces:
+A browser font designer with a Rust and WebAssembly core and a TypeScript
+editor shell. SigmaType is being built for designing, testing, exporting,
+and eventually publishing fonts directly from the web, with 【entity-GitHub¦canonical_name=GitHub】 Codespaces
+as the development environment and 【entity-GitHub¦canonical_name=GitHub】 Pages as the deployment target.
+
+## Intentions
+
+- Make font design approachable in the browser without a desktop install.
+- Keep the font model, outline math, project codec, search, and export logic in Rust.
+- Use TypeScript for the editor shell, canvas interaction, and browser storage.
+- Save projects locally with IndexedDB as the editor matures.
+- Export production font formats, starting with TrueType and expanding toward OpenType and WOFF2.
+- Let published fonts be loaded by websites from 【entity-GitHub¦canonical_name=GitHub】 through a CDN.
+
+## Quick start
+
+Open the repository in 【entity-GitHub¦canonical_name=GitHub】 Codespaces, then start the dev server from the
+terminal:
 
     ./dev
 
-Forward port 5173 in the Ports tab, then open the forwarded URL.
+Forward port 5173 in the Codespaces Ports tab, then open the forwarded URL.
+The dev entry point builds the WASM package if it is missing and installs web
+dependencies if they are missing.
 
 Run automated pre-deploy e2e checks:
 
     ./e2e
 
-Use bash scripts/preview.sh for the production dist preview on port 4173.
+Useful commands:
+
+| Command | Purpose |
+| --- | --- |
+| ./dev | Start the Vite dev server on port 5173 |
+| ./e2e | Build WASM, assert WASM values in Node, build the shell, serve dist, and curl it |
+| bash scripts/preview.sh | Build and preview the production dist on port 4173 |
+| bash scripts/verify.sh | Format, test, clippy, WASM build, web build, and git status |
+| bash scripts/memory.sh | Inspect Codespaces RAM, disk, generated sizes, processes, and ports |
+| bash scripts/api-access.sh | Diagnose gh auth, repo permission, Pages API, and workflow access without printing tokens |
+| bash scripts/check-live.sh | Curl the GitHub Pages URL after deployment |
+
+Stop the dev server before running e2e or verify so builds do not compete for
+Codespaces memory.
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| crates/sigma-geom | Geometry and outline math |
+| crates/sigma-model | Font and project model |
+| crates/sigma-codec | SigmaType project encoding |
+| crates/sigma-export | Font export direction and format planning |
+| crates/sigma-search | Tag normalization and search support |
+| crates/sigma-wasm | wasm-bindgen boundary used by the web shell |
+| web | Vite and TypeScript editor shell |
+| scripts | Repeatable build, dev, preview, verify, e2e, memory, API, and live-check workflows |
+| dev | Human entry point for the dev server |
+| e2e | Human entry point for automated pre-deploy checks |
+| AGENTS.md | Entry point for coding agents working in this repository |
+| .agents | Skills, intent, and glossary for agent-assisted development |
+| .github/workflows/deploy.yml | GitHub Pages deployment workflow |
+
+## Architecture
+
+    TypeScript editor shell
+            |
+            v
+        sigma-wasm
+            |
+            v
+    Rust model, geometry, codec, search, and export crates
+
+The Rust workspace owns durable font logic. The TypeScript shell owns browser
+interaction. The WASM boundary stays small and explicit so editor commands,
+project bytes, validation results, and export artifacts can cross it cleanly.
+Heavy export, import, and bulk work are intended to move into a Web Worker as
+those features land.
+
+## The .agents directory
+
+The .agents directory is development infrastructure, not runtime code. It is
+not shipped to the browser and the font designer does not depend on it at
+runtime. It exists so coding agents and human reviewers make repeatable
+decisions in this repository instead of rediscovering local constraints every
+session.
+
+Start with AGENTS.md. Then use .agents/skills/INTENT.md for project intent
+and .agents/skills/GLOSSARY.md for shared vocabulary. Each skill is a small,
+composable instruction set for one kind of work:
+
+| Skill | Use it when |
+| --- | --- |
+| verify-sigmatype | Finishing Rust, WASM, web, config, or deploy changes |
+| wasm-api-change | Changing exported WASM names, types, or expected values |
+| pages-deploy | Changing or debugging GitHub Pages deployment |
+| paste-safe-terminal | Giving terminal commands that must survive Codespaces paste |
+| codespaces-environment | Tooling, devcontainer, ports, or setup differ between sessions |
+| codespaces-memory | Builds are killed, disk fills, or RAM pressure appears |
+| codespaces-checkpoint | Staging, reviewing, committing, or pushing work |
+| codespaces-token-access | gh returns 403, Pages or settings APIs fail, or token scope is in question |
+| github-issues | Opening, searching, commenting on, labeling, closing, or reopening project issues |
+
+The rule is simple: skills decide when and why; scripts execute repeatable
+workflows. When a command chain repeats, it belongs in scripts. When a
+decision repeats, it belongs in a skill.
+
+## Development workflow
+
+1. Start the editor with ./dev and forward port 5173.
+2. Make one focused change at a time.
+3. Run bash scripts/verify.sh for code or config changes.
+4. Run ./e2e before pushing a deploy change.
+5. Review staged paths before committing.
+6. Push main to trigger the Pages workflow.
+7. Run bash scripts/check-live.sh after the workflow succeeds.
+
+## Deployment
+
+Pushing to main runs the Deploy to 【entity-GitHub¦canonical_name=GitHub】 Pages workflow. The workflow tests
+the Rust workspace, runs clippy with warnings denied, builds the WASM package,
+installs web dependencies with npm ci, builds the Vite shell, uploads web/dist,
+and deploys it to GitHub Pages.
+
+Repository Pages settings must use GitHub Actions as the build and deployment
+source. The intended live URL is:
+
+https://ericeisaman.github.io/sigmatype/
+
+## Project status
+
+| Area | Status |
+| --- | --- |
+| Rust workspace and WASM boundary | Done |
+| TypeScript editor shell with canvas guides | Done |
+| Convenience scripts and e2e checks | Done |
+| Agent skills directory | Done |
+| Editor core | Next |
+| IndexedDB project storage | Planned |
+| TrueType export | Planned |
+| Font explorer | Planned |
+| OpenType and WOFF2 publish flow | Planned |
+
+## License
+
+See LICENSE.

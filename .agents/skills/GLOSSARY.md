@@ -17,3 +17,5 @@
 **Convenience script**: A committed executable in scripts/ that owns a repeatable command chain. A skill decides when and why to run it; the script decides how.
 
 **Integration token**: The scoped token GitHub provides to tools in a Codespace. It can allow git and gh operations without allowing repo admin APIs. See codespaces-token-access.
+
+**Issue**: A durable project record for a bug, blocked task, decision, or follow-up, with evidence and acceptance criteria. See github-issues.

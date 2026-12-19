@@ -20,3 +20,8 @@
 
 - For gh 403, Pages settings, secrets, environments, or Actions token permission failures, use .agents/skills/codespaces-token-access/SKILL.md.
 - Run bash scripts/api-access.sh for a token-safe diagnosis. Never print token values.
+
+## Issue tracking
+
+- For blocked work, bugs, decisions, or follow-ups that need durable tracking, use .agents/skills/github-issues/SKILL.md.
+- Search existing issues before creating one. Close only with commit and verification evidence.
