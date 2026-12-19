@@ -20,6 +20,13 @@ import init, {
   version,
 } from "./wasm-pkg/sigma_wasm.js";
 import { exportFontInWorker, importFontInWorker } from "./font-worker-client";
+import {
+  buildFontCss,
+  buildPublishMetadata,
+  buildPublishedEntry,
+  DEFAULT_CDN_BASE,
+  type PublishedFontEntry,
+} from "./publish";
 
 interface Bounds {
   x_min: number;
@@ -876,6 +883,7 @@ async function refreshProjectList(): Promise<Array<ProjectRecord>> {
     empty.className = "note";
     empty.textContent = "No saved projects yet.";
     list.append(empty);
+    void refreshPublishExplorer().catch(() => {});
     return records;
   }
   for (const record of records) {
@@ -907,6 +915,7 @@ async function refreshProjectList(): Promise<Array<ProjectRecord>> {
     row.append(loadButton, deleteButton);
     list.append(row);
   }
+  void refreshPublishExplorer().catch(() => {});
   return records;
 }
 
@@ -1076,8 +1085,209 @@ function createExportControls(panel: HTMLDivElement): void {
   const status = document.createElement("p");
   status.id = "export-status";
   status.className = "note export-status";
-  status.textContent = "Validated TrueType export in a Web Worker. OTF and WOFF2 are not implemented yet.";
+  status.textContent = "Validated TrueType export in a Web Worker. Publish bundles live in the Publish tab. OTF and WOFF2 are not implemented yet.";
   panel.append(button, status);
+}
+
+let publishObjectUrls = new Array<string>();
+
+interface PublishBundle {
+  entry: PublishedFontEntry;
+  css: string;
+  metadata: Record<string, unknown>;
+  filename: string;
+  byte_length: number;
+  data: string;
+}
+
+async function fetchPublishedCatalog(): Promise<Array<PublishedFontEntry>> {
+  const response = await fetch(new URL("fonts/catalog.json", document.baseURI));
+  if (!response.ok) {
+    throw new Error("published catalog failed: HTTP " + String(response.status));
+  }
+  const data = await response.json() as { fonts?: unknown };
+  if (!Array.isArray(data.fonts)) {
+    throw new Error("published catalog has no fonts array");
+  }
+  return data.fonts as Array<PublishedFontEntry>;
+}
+
+function publishMetaText(entry: PublishedFontEntry): string {
+  return entry.designer + " · " + entry.license + " · "
+    + String(entry.glyph_count) + " glyphs · "
+    + String(entry.mapped_codepoints) + " mapped · v" + entry.version
+    + " · " + entry.formats.join(", ").toUpperCase();
+}
+
+function publishRow(entry: PublishedFontEntry, badge: string, withLinks: boolean): HTMLDivElement {
+  const row = document.createElement("div");
+  row.className = "publish-row";
+  const title = document.createElement("strong");
+  title.textContent = badge + ": " + entry.family + " " + entry.style;
+  const meta = document.createElement("small");
+  meta.textContent = publishMetaText(entry);
+  row.append(title, meta);
+  if (withLinks) {
+    const links = document.createElement("span");
+    links.className = "publish-links";
+    for (const item of Array.of(
+      { label: "TTF", href: entry.cdn.ttf },
+      { label: "CSS", href: entry.cdn.css },
+      { label: "Metadata", href: entry.cdn.metadata },
+    )) {
+      const link = document.createElement("a");
+      link.href = item.href;
+      link.textContent = item.label;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      links.append(link);
+    }
+    row.append(links);
+  }
+  return row;
+}
+
+async function refreshPublishExplorer(): Promise<Array<PublishedFontEntry>> {
+  const list = document.getElementById("publish-explorer");
+  const catalog = await fetchPublishedCatalog();
+  if (!list) {
+    return catalog;
+  }
+  list.replaceChildren();
+  for (const entry of catalog) {
+    list.append(publishRow(entry, "Published", true));
+  }
+  if (summary) {
+    list.append(publishRow(buildPublishedEntry(summary), "Current font", false));
+  }
+  const records = await listProjectRecords();
+  if (records.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "note";
+    empty.textContent = "Local projects: none saved yet.";
+    list.append(empty);
+  }
+  for (const record of records) {
+    const row = document.createElement("div");
+    row.className = "publish-row";
+    const title = document.createElement("strong");
+    title.textContent = "Local project: " + record.name;
+    const meta = document.createElement("small");
+    meta.textContent = record.family + " " + record.style + " · schema "
+      + String(record.schemaVersion) + " · " + new Date(record.updatedAt).toLocaleString();
+    row.append(title, meta);
+    list.append(row);
+  }
+  return catalog;
+}
+
+async function preparePublishBundle(cdnBaseOverride?: string): Promise<PublishBundle> {
+  const input = document.getElementById("publish-cdn-base") as HTMLInputElement | null;
+  const cdnBase = (cdnBaseOverride ?? input?.value ?? DEFAULT_CDN_BASE).trim() || DEFAULT_CDN_BASE;
+  const current = summary ?? refreshSummary();
+  const entry = buildPublishedEntry(current, cdnBase);
+  const bytes = await exportFontInWorker(encode_current_font(), "ttf");
+  const css = buildFontCss(entry);
+  const metadata = buildPublishMetadata(entry);
+  const filename = entry.slug + ".ttf";
+  const downloads = document.getElementById("publish-downloads");
+  if (downloads) {
+    for (const url of publishObjectUrls) {
+      URL.revokeObjectURL(url);
+    }
+    publishObjectUrls = new Array<string>();
+    downloads.replaceChildren();
+    const artifacts = Array.of(
+      { label: "Download " + filename, name: filename, blob: new Blob(Array.of(new Uint8Array(bytes).buffer), { type: "font/ttf" }) },
+      { label: "Download font.css", name: "font.css", blob: new Blob(Array.of(css), { type: "text/css" }) },
+      { label: "Download metadata.json", name: "metadata.json", blob: new Blob(Array.of(JSON.stringify(metadata, null, 2) + "\n"), { type: "application/json" }) },
+    );
+    for (const artifact of artifacts) {
+      const url = URL.createObjectURL(artifact.blob);
+      publishObjectUrls.push(url);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = artifact.name;
+      link.textContent = artifact.label;
+      downloads.append(link);
+    }
+  }
+  const cssBox = document.getElementById("publish-css") as HTMLTextAreaElement | null;
+  if (cssBox) {
+    cssBox.value = css;
+  }
+  const message = "Publish bundle ready: " + filename + " (" + String(bytes.length)
+    + " bytes), font.css, metadata.json. License and attribution travel in CSS and metadata.";
+  setText("publish-status", message);
+  setHint(message);
+  return {
+    entry,
+    css,
+    metadata,
+    filename,
+    byte_length: bytes.length,
+    data: bytesToBase64(bytes),
+  };
+}
+
+function createPublishControls(panel: HTMLDivElement): void {
+  panel.className = "editor-tab-panel publish-controls";
+  const intro = document.createElement("p");
+  intro.className = "note";
+  intro.textContent = "Font explorer: published catalog, current font, and local projects. "
+    + "Prepare a TTF publish bundle with @font-face CSS and license metadata. "
+    + "OpenType and WOFF2 export are not implemented yet.";
+  const explorer = document.createElement("div");
+  explorer.id = "publish-explorer";
+  explorer.className = "publish-explorer";
+  const controls = document.createElement("div");
+  controls.className = "publish-control-row";
+  const refresh = document.createElement("button");
+  refresh.type = "button";
+  refresh.className = "action-button secondary";
+  refresh.textContent = "Refresh explorer";
+  refresh.addEventListener("click", () => {
+    void refreshPublishExplorer().catch((error: unknown) => {
+      setText("publish-status", "Explorer failed: " + errorMessage(error));
+    });
+  });
+  const cdnLabel = document.createElement("label");
+  cdnLabel.className = "publish-cdn-label";
+  cdnLabel.textContent = "CDN base ";
+  const cdnInput = document.createElement("input");
+  cdnInput.id = "publish-cdn-base";
+  cdnInput.type = "url";
+  cdnInput.value = DEFAULT_CDN_BASE;
+  cdnInput.spellcheck = false;
+  cdnLabel.append(cdnInput);
+  const prepare = document.createElement("button");
+  prepare.type = "button";
+  prepare.id = "publish-prepare";
+  prepare.className = "action-button";
+  prepare.textContent = "Prepare publish bundle";
+  prepare.addEventListener("click", () => {
+    void preparePublishBundle().catch((error: unknown) => {
+      setText("publish-status", "Publish failed: " + errorMessage(error));
+    });
+  });
+  controls.append(refresh, cdnLabel, prepare);
+  const status = document.createElement("p");
+  status.id = "publish-status";
+  status.className = "note";
+  status.textContent = "Published sample loads from fonts/catalog.json on this site and from jsDelivr CDN.";
+  const downloads = document.createElement("div");
+  downloads.id = "publish-downloads";
+  downloads.className = "publish-links";
+  const cssBox = document.createElement("textarea");
+  cssBox.id = "publish-css";
+  cssBox.className = "publish-css";
+  cssBox.readOnly = true;
+  cssBox.setAttribute("aria-label", "Publish @font-face CSS");
+  cssBox.placeholder = "@font-face CSS appears here after preparing a publish bundle.";
+  panel.append(intro, explorer, controls, status, downloads, cssBox);
+  void refreshPublishExplorer().catch((error: unknown) => {
+    setText("publish-status", "Explorer failed: " + errorMessage(error));
+  });
 }
 
 function stringParam(params: Record<string, unknown>, key: string): string {
@@ -1175,6 +1385,14 @@ async function agentCall(
       byte_length: bytes.length,
       data: bytesToBase64(bytes),
     };
+  }
+  if (method === "list_published_fonts") {
+    return fetchPublishedCatalog();
+  }
+  if (method === "prepare_publish_bundle") {
+    return preparePublishBundle(
+      typeof params.cdn_base === "string" ? params.cdn_base : undefined,
+    );
   }
   if (method === "list_projects") {
     const records = await listProjectRecords();
@@ -1396,6 +1614,7 @@ function createEditorTabs(): void {
     { id: "backdrop", label: "Backdrop" },
     { id: "workflow", label: "Workflow" },
     { id: "export", label: "Export" },
+    { id: "publish", label: "Publish" },
     { id: "view", label: "View" },
   );
   for (const spec of specs) {
@@ -1422,11 +1641,13 @@ function createEditorTabs(): void {
   const backdropControls = document.querySelector(".backdrop-controls");
   const workflowPanel = panelById.get("workflow");
   const exportPanel = panelById.get("export");
+  const publishPanel = panelById.get("publish");
   const toolsPanel = panelById.get("tools");
   const backdropPanel = panelById.get("backdrop");
   const viewPanel = panelById.get("view");
   if (workflow && workflowPanel) workflowPanel.append(workflow);
   if (exportPanel) createExportControls(exportPanel);
+  if (publishPanel) createPublishControls(publishPanel);
   if (toolbar && toolsPanel) toolsPanel.append(toolbar);
   if (backdropControls && backdropPanel) backdropPanel.append(backdropControls);
   if (backdropPanel) createFillControls(backdropPanel);
@@ -1476,7 +1697,7 @@ function setWorkflowStage(stage: string): void {
     setHint("Proof: real text in sizes and languages, print checks, browser rendering, and interpolation checks are planned.");
   } else if (stage === "export") {
     setEditorTab("export");
-    setHint("Export QA: download a validated TTF from the Export tab. OTF and WOFF2 are not implemented yet.");
+    setHint("Export QA: download a validated TTF from Export, or prepare a CDN publish bundle in Publish. OTF and WOFF2 are not implemented yet.");
   }
 }
 
@@ -2737,6 +2958,9 @@ async function loadWasm(): Promise<void> {
     refreshGlyphs("");
     selectGlyph(1);
     await restoreSelectedProject();
+    await refreshPublishExplorer().catch((error: unknown) => {
+      setText("publish-status", "Explorer failed: " + errorMessage(error));
+    });
     setText("wasm-status", "WASM ready");
   } catch (error) {
     setText("wasm-status", "WASM failed");

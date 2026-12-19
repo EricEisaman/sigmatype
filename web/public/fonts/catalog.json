@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "generated_by": "SigmaType",
+  "fonts": [
+    {
+      "slug": "sigma-scholar",
+      "family": "Sigma Scholar",
+      "style": "Regular",
+      "designer": "SirFizX",
+      "license": "MIT License. Copyright (c) 2026 SirFizX.",
+      "attribution": "Sigma Scholar by SirFizX. MIT License. Copyright (c) 2026 SirFizX.",
+      "version": "1.000",
+      "units_per_em": 1000,
+      "ascender": 800,
+      "descender": -200,
+      "glyph_count": 2,
+      "mapped_codepoints": 1,
+      "formats": [
+        "ttf"
+      ],
+      "files": {
+        "ttf": "sigma-scholar/sigma-scholar.ttf",
+        "css": "sigma-scholar/font.css",
+        "metadata": "sigma-scholar/metadata.json"
+      },
+      "cdn": {
+        "ttf": "https://cdn.jsdelivr.net/gh/EricEisaman/sigmatype@main/web/public/fonts/sigma-scholar/sigma-scholar.ttf",
+        "css": "https://cdn.jsdelivr.net/gh/EricEisaman/sigmatype@main/web/public/fonts/sigma-scholar/font.css",
+        "metadata": "https://cdn.jsdelivr.net/gh/EricEisaman/sigmatype@main/web/public/fonts/sigma-scholar/metadata.json"
+      }
+    }
+  ]
+}

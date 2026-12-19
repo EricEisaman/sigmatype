@@ -192,6 +192,8 @@ pub fn export_extension(format_name: &str) -> Option<String> {
 
 pub fn default_font() -> Font {
     let mut font = Font::new("Sigma Scholar");
+    font.meta.designer = "SirFizX".to_string();
+    font.meta.license = "MIT License. Copyright (c) 2026 SirFizX.".to_string();
     let sigma = font.add_glyph("Sigma", Vec::from([0x03A3]), 700);
     font.glyphs[sigma.0 as usize].contours.push(Contour::new(
         vec![

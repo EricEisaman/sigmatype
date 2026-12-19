@@ -1,0 +1,8 @@
+/* Sigma Scholar by SirFizX. MIT License. Copyright (c) 2026 SirFizX. */
+@font-face {
+  font-family: "Sigma Scholar";
+  src: url("./sigma-scholar.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}

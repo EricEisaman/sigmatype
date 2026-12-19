@@ -16,7 +16,7 @@ as the development environment and GitHub Pages as the deployment target.
 - Use TypeScript for the editor shell, canvas interaction, and browser storage.
 - Save and reload projects locally with IndexedDB.
 - Export TrueType today, expanding toward OpenType and WOFF2.
-- Let published fonts be loaded by websites from GitHub through a CDN.
+- Published fonts load from GitHub Pages or jsDelivr CDN with license metadata attached. See [docs/publishing.md](docs/publishing.md).
 
 ## Quick start
 
@@ -159,8 +159,8 @@ https://ericeisaman.github.io/sigmatype/
 | IndexedDB project storage | Done |
 | TrueType export | Done |
 | Web Worker import and export | Done |
-| Font explorer | Planned |
-| OpenType and WOFF2 publish flow | Planned |
+| Font explorer and publish flow | Done |
+| OpenType and WOFF2 export | Planned |
 
 ## License
 

@@ -53,6 +53,10 @@ if (project.length <= 14) {
 const summary = JSON.parse(current_font_summary());
 assertEqual(summary.family, "Sigma Scholar", "summary family");
 assertEqual(summary.glyph_count, 2, "summary glyph count");
+assertEqual(summary.designer, "SirFizX", "summary designer");
+if (!summary.license.includes("MIT License")) {
+  throw new Error("summary license missing MIT: " + summary.license);
+}
 
 const sigmaSearch = JSON.parse(search_glyphs("U+03A3", 10));
 assertEqual(sigmaSearch.at(0).name, "Sigma", "search sigma");
