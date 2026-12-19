@@ -119,6 +119,10 @@ composable instruction set for one kind of work:
 | codespaces-checkpoint | Staging, reviewing, committing, or pushing work |
 | codespaces-token-access | gh returns 403, Pages or settings APIs fail, or token scope is in question |
 | github-issues | Opening, searching, commenting on, labeling, closing, or reopening project issues |
+| ui-best-practices | Designing or polishing tabs, buttons, sliders, inputs, or editor layout |
+| font-design-best-practices | Coverage, metrics, outlines, spacing, kerning, OpenType, proofing, import, export, or release work |
+| mcp-integration | Agent tools, browser bridge, agent manifest, or MCP server work |
+| end-of-session-summary | Defining repo state before handoff at session close |
 
 The rule is simple: skills decide when and why; scripts execute repeatable
 workflows. When a command chain repeats, it belongs in scripts. When a

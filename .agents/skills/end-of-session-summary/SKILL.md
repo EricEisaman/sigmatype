@@ -1,7 +1,9 @@
-# End of Session Summary
+---
+name: end-of-session-summary
+description: Define SigmaType repo state before handoff. Use when a session nears close, the user signals wrap up or pause, a substantial task completes, or context runs low.
+---
 
-Use this skill when a work session is nearing its close and the agent must
-define the current state of the repo before handoff.
+# End of Session Summary
 
 ## When to use
 

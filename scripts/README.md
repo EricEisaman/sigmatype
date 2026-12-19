@@ -1,8 +1,7 @@
 # SigmaType Scripts
 
-Run from the repo root in GitHub Codespaces. Human entry points are ./dev
-for the dev server, ./e2e for automated checks, and ./issues for
-outstanding work. Scripts are sequential
+Run from the repo root in GitHub Codespaces. Human entry points are ./dev,
+./smoke, ./e2e, ./user-e2e, ./issues, and ./summary. Scripts are sequential
 and memory-aware: Cargo defaults to 2 build jobs unless CARGO_BUILD_JOBS
 is set.
 
@@ -11,7 +10,12 @@ is set.
 | scripts/dev.sh | Build WASM if missing, install web deps if missing, run Vite dev on port 5173 |
 | scripts/preview.sh | Build WASM and production shell, run Vite preview on port 4173 |
 | scripts/smoke.sh | Dev-server smoke: build WASM, start Vite dev on port 5174, curl index, entry module, favicon, and WASM assets |
-| scripts/e2e.sh | Pre-deploy e2e: build WASM, assert WASM values in Node, build shell, serve dist, curl index, favicon, and WASM asset |
+| scripts/e2e.sh | Pre-deploy e2e: build WASM, assert WASM values in Node, build shell, serve dist, assert WASM-ready DOM in headless Chromium |
+| scripts/e2e-wasm.mjs | Node assertions against the generated WASM package, run by scripts/e2e.sh |
+| scripts/e2e-browser.mjs | Headless Chromium assertions against served dist, run by scripts/e2e.sh |
+| scripts/session-summary.sh | Read-only repo state evidence for end-of-session handoff, run by ./summary |
+| scripts/publish-sample.mjs | Regenerate the published sigma-scholar sample font, CSS, and metadata from the WASM core |
+| scripts/lib.sh | Shared shell helpers: Cargo environment, build job limit, port cleanup |
 | scripts/user-e2e.sh | Print the user-assisted local dev server browser checklist |
 | scripts/verify.sh | Format, test, clippy, WASM build, web build, git status |
 | scripts/build-wasm.sh | Build sigma-wasm into web/src/wasm-pkg |

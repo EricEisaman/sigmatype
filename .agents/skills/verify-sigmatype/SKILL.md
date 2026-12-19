@@ -36,7 +36,7 @@ Prove the change with commands, per INTENT.md verification.
 ## Test ladder
 
 - Smoke: ./smoke builds WASM, starts Vite dev on port 5174, and curls index, entry module, favicon, and WASM assets. It proves the dev-server path serves. It does not prove browser execution or visual quality.
-- Automated e2e: ./e2e builds WASM, asserts WASM values in Node, builds the shell, serves dist preview on port 4173, and curls index, favicon, and WASM asset. It does not prove real browser interaction.
+- Automated e2e: ./e2e builds WASM, asserts WASM values in Node, builds the shell, serves dist preview on port 4173, and drives headless Chromium through scripts/e2e-browser.mjs to assert the WASM-ready DOM. It proves automated browser execution, not visual quality or human workflow judgment.
 - User-assisted local e2e: human runs ./dev, forwards port 5173, completes ./user-e2e plus issue-specific steps, and reports PASS or FAIL with suggestions. Required for UI, canvas, storage, and visible behavior changes before closing the issue.
 - Full verify: bash scripts/verify.sh runs fmt, Rust tests, clippy, WASM build, and web build.
 - Live check: bash scripts/check-live.sh after Pages workflow success. Local smoke or e2e is not deployment evidence.

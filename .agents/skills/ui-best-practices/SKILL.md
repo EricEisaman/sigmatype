@@ -1,10 +1,13 @@
-# UI Best Practices
+---
+name: ui-best-practices
+description: Design and polish SigmaType interface components. Use when changing tabs, buttons, sliders, text inputs, editor layout, mobile navigation, or visual hierarchy in the web shell.
+---
 
-Use when designing or polishing SigmaType interface components.
+# UI Best Practices
 
 ## Tabs
 - Highlight the active tab clearly with weight, color, and an underline or inset rule.
-- Limit mobile bottom tabs to five.
+- Limit mobile bottom tabs to five primary destinations; group secondary stages inside their tab.
 - Keep icon style consistent: one family, stroke weight, and size.
 - Use short parallel labels, preferably single nouns.
 - Do not hide critical navigation behind a menu.
@@ -32,7 +35,7 @@ Use when designing or polishing SigmaType interface components.
 - Choose the right input type and match field height to the main button.
 
 ## SigmaType Application
-- Editor tabs: Tools, Backdrop, Workflow, View.
+- Editor tabs: Tools, Backdrop, Workflow, View, Export, Publish.
 - Workflow stage buttons are rounded rectangles, not oval pills.
 - Glyph fill, backdrop opacity, and backdrop scale show percent values while dragging.
 - Clear backdrop stays visually quieter than primary editing actions.

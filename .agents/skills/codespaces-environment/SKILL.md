@@ -43,16 +43,6 @@ A fresh codespace reaches a passing verify chain from committed config alone.
 - If gh works for push but a settings API returns 403, use codespaces-token-access before changing auth.
 - Run bash scripts/api-access.sh; never print token values.
 
-## Session visual check
+## Session protocol
 
-- Near the beginning of a work session, run ./smoke when code or scripts changed, then instruct the human to run ./dev, forward port 5173, complete user-assisted local e2e, inspect the page, and suggest improvements.
-- Wait for that feedback or an explicit proceed when visual quality is in scope. If the human already gave a screenshot or direction, use that instead of blocking.
-- Record suggested improvements in issues after duplicate search.
-- Near session close, use end-of-session-summary and ./summary before handoff.
-
-## User-assisted local e2e procedure
-
-- Agent runs ./smoke first and fixes failures before asking the human to test.
-- Agent gives ./user-e2e baseline plus issue-specific steps.
-- Human runs ./dev, forwards port 5173, completes the checklist, and reports PASS or FAIL with suggestions.
-- Agent records the result in the relevant issue and opens follow-ups after duplicate search.
+Session start, user-assisted local e2e, and session close live in AGENTS.md, verify-sigmatype, and end-of-session-summary. Do not duplicate them here.

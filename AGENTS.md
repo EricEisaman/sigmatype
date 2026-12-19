@@ -22,6 +22,10 @@
 - Use codespaces-memory when builds are killed, lag, or disk fills.
 - Use codespaces-environment when tools or forwarded ports break.
 - Use codespaces-checkpoint only when the maintainer asks to commit or push.
+- Use ui-best-practices when changing tabs, buttons, sliders, inputs, or editor layout.
+- Use font-design-best-practices for coverage, metrics, outlines, spacing, kerning, OpenType, proofing, import, export, or release work.
+- Use mcp-integration for agent tools, browser bridge, agent manifest, or MCP server work. GitHub Pages is static; MCP transport runs locally or on a real hosted server.
+- Use end-of-session-summary near session close, before handoff.
 - Skills decide when and why; scripts/ executes repeatable workflows.
 - Human entry points: ./dev starts the dev server on port 5173; ./smoke checks the dev-server path on port 5174; ./e2e runs automated pre-deploy checks; ./user-e2e prints the human browser checklist; ./issues lists outstanding work; ./summary prints handoff evidence.
 - Prefer scripts/preview.sh, scripts/verify.sh, scripts/build-wasm.sh, scripts/memory.sh, and scripts/check-live.sh over ad hoc chains.
@@ -38,10 +42,3 @@
 - For blocked work, bugs, decisions, or follow-ups that need durable tracking, use .agents/skills/github-issues/SKILL.md.
 - Search existing issues before creating one. Close only with commit and verification evidence.
 
-## Font design best practices
-
-Use .agents/skills/font-design-best-practices/SKILL.md for coverage, metrics, naming, outlines, spacing, kerning, components, OpenType features, proofing, family QA, import, export, and release work. Map each feature to the 10 practices, state remaining gaps, and track gaps in GitHub issues instead of hiding them.
-
-## MCP integration
-
-Use .agents/skills/mcp-integration/SKILL.md for agent tools, browser bridge, agent manifest, stable GitHub Pages agent assets, local MCP server, and MCP smoke tests. GitHub Pages is static: it publishes app and WASM assets, while MCP transport runs locally or on a real hosted server.
