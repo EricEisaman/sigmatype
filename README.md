@@ -1,24 +1,26 @@
+<p align="center"><img src="docs/assets/sigmatype-hero.webp" alt="SigmaType browser font editor showing a Sigma glyph Bezier outline with node handles" width="100%"></p>
+
 # SigmaType
 
-[![Deploy to 【entity-GitHub¦canonical_name=GitHub】 Pages](https://github.com/EricEisaman/sigmatype/actions/workflows/deploy.yml/badge.svg)](https://github.com/EricEisaman/sigmatype/actions/workflows/deploy.yml) [![Rust WASM](https://img.shields.io/badge/Rust-WASM-dea584?logo=rust)](https://www.rust-lang.org/) [![TypeScript Vite](https://img.shields.io/badge/TypeScript-Vite-3178c6?logo=typescript)](https://vite.dev/) [![【entity-GitHub¦canonical_name=GitHub】 Pages](https://img.shields.io/badge/GitHub_Pages-Actions-222222?logo=github)](https://ericeisaman.github.io/sigmatype/) [![License](https://img.shields.io/badge/License-see_LICENSE-lightgrey)](LICENSE)
+[![Deploy to GitHub Pages](https://github.com/EricEisaman/sigmatype/actions/workflows/deploy.yml/badge.svg)](https://github.com/EricEisaman/sigmatype/actions/workflows/deploy.yml) [![Rust WASM](https://img.shields.io/badge/Rust-WASM-dea584?logo=rust)](https://www.rust-lang.org/) [![TypeScript Vite](https://img.shields.io/badge/TypeScript-Vite-3178c6?logo=typescript)](https://vite.dev/) [![GitHub Pages](https://img.shields.io/badge/GitHub_Pages-Actions-222222?logo=github)](https://ericeisaman.github.io/sigmatype/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A browser font designer with a Rust and WebAssembly core and a TypeScript
 editor shell. SigmaType is being built for designing, testing, exporting,
-and eventually publishing fonts directly from the web, with 【entity-GitHub¦canonical_name=GitHub】 Codespaces
-as the development environment and 【entity-GitHub¦canonical_name=GitHub】 Pages as the deployment target.
+and eventually publishing fonts directly from the web, with GitHub Codespaces
+as the development environment and GitHub Pages as the deployment target.
 
 ## Intentions
 
 - Make font design approachable in the browser without a desktop install.
 - Keep the font model, outline math, project codec, search, and export logic in Rust.
 - Use TypeScript for the editor shell, canvas interaction, and browser storage.
-- Save projects locally with IndexedDB as the editor matures.
-- Export production font formats, starting with TrueType and expanding toward OpenType and WOFF2.
-- Let published fonts be loaded by websites from 【entity-GitHub¦canonical_name=GitHub】 through a CDN.
+- Save and reload projects locally with IndexedDB.
+- Export TrueType today, expanding toward OpenType and WOFF2.
+- Let published fonts be loaded by websites from GitHub through a CDN.
 
 ## Quick start
 
-Open the repository in 【entity-GitHub¦canonical_name=GitHub】 Codespaces, then start the dev server from the
+Open the repository in GitHub Codespaces, then start the dev server from the
 terminal:
 
     ./dev
@@ -37,7 +39,7 @@ Useful commands:
 | --- | --- |
 | ./dev | Start the Vite dev server on port 5173 |
 | ./smoke | Build WASM, start Vite dev on port 5174, and curl index, entry module, favicon, and WASM assets |
-| ./e2e | Build WASM, assert WASM values in Node, build the shell, serve dist, and curl it |
+| ./e2e | Build WASM, assert WASM values in Node, build the shell, serve dist, and assert the WASM-ready DOM in headless Chromium |
 | ./user-e2e | Print the user-assisted local dev server browser checklist |
 | ./issues | List outstanding project issues; also supports search, view, all, and labels |
 | ./summary | Print read-only repo state evidence for end-of-session handoff |
@@ -57,7 +59,7 @@ Codespaces memory.
 | crates/sigma-geom | Geometry and outline math |
 | crates/sigma-model | Font and project model |
 | crates/sigma-codec | SigmaType project encoding |
-| crates/sigma-export | Font export direction and format planning |
+| crates/sigma-export | Validation and TrueType export |
 | crates/sigma-search | Tag normalization and search support |
 | crates/sigma-wasm | wasm-bindgen boundary used by the web shell |
 | web | Vite and TypeScript editor shell |
@@ -134,7 +136,7 @@ decision repeats, it belongs in a skill.
 
 ## Deployment
 
-Pushing to main runs the Deploy to 【entity-GitHub¦canonical_name=GitHub】 Pages workflow. The workflow tests
+Pushing to main runs the Deploy to GitHub Pages workflow. The workflow tests
 the Rust workspace, runs clippy with warnings denied, builds the WASM package,
 installs web dependencies with npm ci, builds the Vite shell, uploads web/dist,
 and deploys it to GitHub Pages.
@@ -150,14 +152,14 @@ https://ericeisaman.github.io/sigmatype/
 | --- | --- |
 | Rust workspace and WASM boundary | Done |
 | TypeScript editor shell with canvas guides | Done |
-| Convenience scripts and e2e checks | Done |
+| Convenience scripts, Node WASM e2e, and real browser e2e | Done |
 | Agent skills directory | Done |
-| Editor core | Next |
-| IndexedDB project storage | Planned |
-| TrueType export | Planned |
+| Editor core | Done |
+| IndexedDB project storage | Done |
+| TrueType export | Done |
 | Font explorer | Planned |
 | OpenType and WOFF2 publish flow | Planned |
 
 ## License
 
-See LICENSE.
+MIT. See LICENSE.

@@ -1,6 +1,6 @@
 ---
 name: codespaces-token-access
-description: Manage 【entity-GitHub¦canonical_name=GitHub】 Codespaces tokens and API access. Use when gh returns 403 Resource not accessible by integration, Pages, settings, secrets, or environments APIs fail, Actions token permissions are in question, or a PAT, gh auth login, Codespaces secret, or Actions secret is proposed.
+description: Manage GitHub Codespaces tokens and API access. Use when gh returns 403 Resource not accessible by integration, Pages, settings, secrets, or environments APIs fail, Actions token permissions are in question, or a PAT, gh auth login, Codespaces secret, or Actions secret is proposed.
 ---
 
 # Codespaces Token Access

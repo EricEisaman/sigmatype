@@ -1,6 +1,6 @@
 ---
 name: codespaces-memory
-description: Manage RAM and disk in 【entity-GitHub¦canonical_name=GitHub】 Codespaces. Use when builds are killed, exit code 137 appears, the editor or terminal lags, disk fills, target or node_modules grows, or before running Rust, wasm-pack, and Vite together.
+description: Manage RAM and disk in GitHub Codespaces. Use when builds are killed, exit code 137 appears, the editor or terminal lags, disk fills, target or node_modules grows, or before running Rust, wasm-pack, and Vite together.
 ---
 
 # Codespaces Memory

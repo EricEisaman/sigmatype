@@ -15,7 +15,7 @@ Local agents run the MCP server in mcp/ over stdio. The server reads SIGMATYPE_A
 
 Online agents that control a browser use the page bridge: window.SigmaTypeAgent.call with a method name and params object, or postMessage JSON-RPC with request ids and allowed origins.
 
-Online agents that require remote MCP HTTP need the MCP server hosted on a real server or worker. The hosted server still loads the live 【entity-GitHub¦canonical_name=GitHub】 Pages WASM assets unless explicitly configured otherwise.
+Online agents that require remote MCP HTTP need the MCP server hosted on a real server or worker. The hosted server still loads the live GitHub Pages WASM assets unless explicitly configured otherwise.
 
 ## Tool principle
 

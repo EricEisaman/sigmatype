@@ -1,6 +1,6 @@
 ---
 name: codespaces-checkpoint
-description: Checkpoint work from Codespaces to 【entity-GitHub¦canonical_name=GitHub】. Use only when the maintainer explicitly asks to commit, push, checkpoint, stop, delete, or rebuild the codespace.
+description: Checkpoint work from Codespaces to GitHub. Use only when the maintainer explicitly asks to commit, push, checkpoint, stop, delete, or rebuild the codespace.
 disable-model-invocation: true
 ---
 

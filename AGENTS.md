@@ -44,4 +44,4 @@ Use .agents/skills/font-design-best-practices/SKILL.md for coverage, metrics, na
 
 ## MCP integration
 
-Use .agents/skills/mcp-integration/SKILL.md for agent tools, browser bridge, agent manifest, stable 【entity-GitHub¦canonical_name=GitHub】 Pages agent assets, local MCP server, and MCP smoke tests. 【entity-GitHub¦canonical_name=GitHub】 Pages is static: it publishes app and WASM assets, while MCP transport runs locally or on a real hosted server.
+Use .agents/skills/mcp-integration/SKILL.md for agent tools, browser bridge, agent manifest, stable GitHub Pages agent assets, local MCP server, and MCP smoke tests. GitHub Pages is static: it publishes app and WASM assets, while MCP transport runs locally or on a real hosted server.
