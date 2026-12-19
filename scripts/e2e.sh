@@ -30,6 +30,7 @@ test -f "$1"
 test -s "$1"
 echo "e2e preview ok: index, favicon, and $1 served on port 4173"
 node scripts/e2e-browser.mjs
+node scripts/mcp-smoke.mjs
 
 kill "$PREVIEW_PID" 2>/dev/null || true
 wait "$PREVIEW_PID" 2>/dev/null || true

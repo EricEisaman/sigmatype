@@ -63,6 +63,7 @@ Codespaces memory.
 | crates/sigma-search | Tag normalization and search support |
 | crates/sigma-wasm | wasm-bindgen boundary used by the web shell |
 | web | Vite and TypeScript editor shell |
+| mcp | Local MCP stdio server backed by the live agent WASM assets |
 | scripts | Repeatable build, dev, preview, verify, e2e, memory, API, and live-check workflows |
 | dev | Human entry point for the dev server |
 | smoke | Human entry point for dev-server smoke checks |
@@ -139,6 +140,21 @@ decision repeats, it belongs in a skill.
 7. Push main to trigger the Pages workflow.
 8. Run bash scripts/check-live.sh after the workflow succeeds.
 
+## MCP and agent access
+
+Local agents run the MCP server in mcp/ over stdio. It fetches the agent
+manifest and WASM assets from the live GitHub Pages URL by default, or from
+SIGMATYPE_AGENT_URL when explicitly set, and exposes font tools backed by the
+same Rust WASM core as the editor: summary, glyph search and detail, import,
+add glyph, project encode, TrueType export, validation, and reset.
+
+    node mcp/server.mjs
+
+Online agents that control a browser use window.SigmaTypeAgent.call or
+same-origin postMessage JSON-RPC on the live page. GitHub Pages is static and
+does not host MCP transport; remote MCP HTTP requires hosting mcp/server.mjs
+on a real server or worker. See docs/mcp.md.
+
 ## Deployment
 
 Pushing to main runs the Deploy to GitHub Pages workflow. The workflow tests
@@ -164,6 +180,7 @@ https://ericeisaman.github.io/sigmatype/
 | TrueType export | Done |
 | Web Worker import and export | Done |
 | Font explorer and publish flow | Done |
+| MCP integration and agent assets | Done |
 | OpenType and WOFF2 export | Planned |
 
 ## License

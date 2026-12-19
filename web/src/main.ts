@@ -1313,7 +1313,7 @@ async function agentCall(
   if (method === "get_font_summary") {
     return refreshSummary();
   }
-  if (method === "get_validation") {
+  if (method === "get_validation" || method === "validate_font") {
     return {
       issue_count: validation_issue_count(),
       issues: JSON.parse(validation_issues()),

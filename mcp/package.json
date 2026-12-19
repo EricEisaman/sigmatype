@@ -1,0 +1,12 @@
+{
+  "name": "sigmatype-mcp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "sigmatype-mcp": "server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

@@ -23,4 +23,10 @@ MCP tools are thin wrappers over the Rust WASM API. Font logic stays in Rust. Ty
 
 ## Export honesty
 
-Export tools must return real font bytes. Until TrueType export lands, export returns a structured unavailable error instead of placeholder data.
+Export tools return real font bytes. export_font_base64 with format ttf returns validated TrueType bytes from sigma-export. Unsupported formats return a structured error instead of placeholder data.
+
+## Local setup
+
+    node mcp/server.mjs
+
+Set SIGMATYPE_AGENT_URL to a manifest URL to use local dev or preview assets explicitly. There is no silent fallback from live to local; fetch failures report the real URL and status. Import data is base64 with a 36 MB limit, never a filesystem path.
