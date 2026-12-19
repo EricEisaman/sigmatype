@@ -30,7 +30,7 @@ GitHub Actions builds tested Rust, WASM, and web output, then deploys Pages.
 
 ## Local scripts
 
-- Before pushing a deploy change, run ./e2e.
+- Before pushing a deploy change, run ./smoke and ./e2e. For UI changes, record user-assisted local e2e PASS, FAIL, or pending before push.
 - To reproduce the production artifact locally, run bash scripts/preview.sh and forward port 4173.
 - After the workflow succeeds, run bash scripts/check-live.sh.
 - Do not treat ./dev as deploy proof; it serves the dev shell, not dist.
@@ -44,3 +44,9 @@ GitHub Actions builds tested Rust, WASM, and web output, then deploys Pages.
 
 - If deploy is blocked by Pages settings or token access, use github-issues to record the workflow run ID and api-access summary.
 - Never paste token values into an issue.
+
+## Test gates
+
+- Smoke and automated e2e are pre-push evidence.
+- Workflow success and live check are deployment evidence.
+- User-assisted local e2e is browser behavior evidence and does not replace live check.

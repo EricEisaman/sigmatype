@@ -10,17 +10,27 @@ follow-ups. Do not open an issue instead of fixing a small in-scope change
 now. Do open or update one when work is blocked, deferred, or needs evidence
 preserved across sessions.
 
+## Agent start protocol
+
+- Read README intentions, AGENTS.md, INTENT, and GLOSSARY before choosing work.
+- Instruct the human to inspect the ./dev page on forwarded port 5173 and suggest improvements. Record suggestions as issues after duplicate search.
+- Run ./issues and search for duplicates before creating or starting work.
+- Pick the highest-priority unblocked issue aligned with the top-level goals unless the user directs otherwise.
+- Update the relevant issue before, during, and after a fix with evidence.
+- Open a new issue for discovered work that will not be fixed immediately.
+- Before an end-of-session summary, update relevant issues so the summary and tracker agree.
+
 ## Search before creating
 
 Use the read-only helper first:
 
-    bash scripts/issues.sh list
-    bash scripts/issues.sh search "pages deploy"
-    bash scripts/issues.sh view NUMBER
-    bash scripts/issues.sh labels
+    ./issues list
+    ./issues search "pages deploy"
+    ./issues view NUMBER
+    ./issues labels
 
 Search all states for duplicates before creating. Check existing labels with
-bash scripts/issues.sh labels. Do not invent a label that may not exist.
+./issues labels. Do not invent a label that may not exist.
 Check .github/ISSUE_TEMPLATE if present and follow it.
 
 ## Create
@@ -41,13 +51,13 @@ Write the body to a file to avoid shell quoting damage:
     - Observable outcome that proves the issue is done.
 
     Verification:
-    - ./e2e or the specific command that will prove the fix.
+    - ./smoke, ./e2e, user-assisted local e2e, or the specific command that will prove the fix.
 
 Then create it:
 
     gh issue create --title "Short outcome title" --body-file /tmp/sigmatype-issue.md
 
-Add --label only for labels confirmed by bash scripts/issues.sh labels.
+Add --label only for labels confirmed by ./issues labels.
 
 ## Manage
 
@@ -68,7 +78,7 @@ message only when that commit truly completes the issue on the default branch.
 
 Close only with evidence:
 
-    gh issue close NUMBER --reason completed --comment "Fixed in COMMIT. Verified with ./e2e."
+    gh issue close NUMBER --reason completed --comment "Fixed in COMMIT. Verified with ./smoke and ./e2e. User-assisted local e2e: PASS, FAIL, or pending with reason."
 
 Use --reason "not planned" only when the user decides not to do the work.
 Reopen on regression with new evidence:
@@ -85,3 +95,9 @@ Prefer gh issue commands. Use gh api only when a field is not exposed:
 If an issues API call returns 403, stop and use codespaces-token-access.
 Run bash scripts/api-access.sh. Do not propose a PAT or gh auth login
 without user approval.
+
+## Test evidence
+
+- Issue acceptance criteria name the required test levels from verify-sigmatype.
+- UI, canvas, storage, and visible behavior issues require user-assisted local e2e PASS before closing, unless the human explicitly waives it.
+- Record human suggestions as follow-up issues after duplicate search.

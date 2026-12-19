@@ -36,4 +36,4 @@ Heavy builds finish without OOM kills or disk exhaustion.
 
 - Run bash scripts/memory.sh before heavy builds and after exit code 137.
 - scripts/lib.sh defaults CARGO_BUILD_JOBS to 2 for scripted builds.
-- Stop ./dev or scripts/preview.sh before scripts/verify.sh or ./e2e.
+- Stop ./dev or scripts/preview.sh before scripts/verify.sh, ./smoke, or ./e2e. User-assisted local e2e is the exception because it requires ./dev on port 5173.

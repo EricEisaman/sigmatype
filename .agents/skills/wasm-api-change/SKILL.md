@@ -30,5 +30,12 @@ Rust exports, generated wasm-pkg, TypeScript imports, and DOM ids move together.
 ## Script choice
 
 - Update scripts/e2e-wasm.mjs when exported names or expected values change.
-- Run ./e2e to execute the regenerated WASM in Node and serve dist.
+- Run ./smoke and ./e2e to serve the dev path, execute the regenerated WASM in Node, and serve dist.
+- If visible behavior changed, ask the human to complete user-assisted local e2e on ./dev port 5173 and record the result.
 - Run bash scripts/verify.sh before checkpointing the API change.
+
+## Test gates
+
+- Node WASM assertions prove exported values.
+- Smoke proves the dev server serves the regenerated WASM assets.
+- User-assisted local e2e proves the browser shell uses the API as the human sees it.

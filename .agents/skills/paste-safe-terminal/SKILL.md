@@ -30,6 +30,12 @@ One paste-ready command block lands exactly as written, per INTENT.md.
 
 ## Script choice
 
-- Prefer ./dev, ./e2e, or a committed script in scripts/ over pasting a long command chain again.
+- Prefer ./dev, ./smoke, ./e2e, ./user-e2e, ./issues, ./summary, or a committed script in scripts/ over pasting a long command chain again.
 - When the same chain repeats, add or extend a script and update the relevant skill in the same checkpoint.
 - Keep one-off inspection commands short and end edit chains with git status --short.
+
+## User-assisted test instructions
+
+- Give one terminal action at a time: ./smoke, then ./dev, then forward port 5173.
+- State the checklist and report format before waiting.
+- Wait for PASS, FAIL, screenshot, console errors, or suggestions before claiming browser behavior.

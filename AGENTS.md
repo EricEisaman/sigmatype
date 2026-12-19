@@ -1,5 +1,17 @@
 # SigmaType Agent Notes
 
+## Start here
+
+- Align with the top-level goals in README.md and .agents/skills/INTENT.md: browser font designer, Rust and WASM core, TypeScript shell, editor, storage, export, explorer, and publish flow.
+- Near the beginning of a work session, run ./smoke when code or scripts changed, then instruct the human to run ./dev, forward port 5173, complete the user-assisted local e2e checklist, inspect the page, and suggest improvements. Wait for that feedback or an explicit proceed when visual quality is in scope.
+- Before choosing work, examine outstanding issues with ./issues and search for duplicates with ./issues search "keywords". Record human-suggested improvements as issues after duplicate search.
+- Track active work in the relevant issue. Comment with evidence, commits, workflow runs, and verification commands.
+- Open a new issue for discovered bugs, blockers, improvements, or follow-ups that are not being fixed immediately.
+- Fix outstanding issues in priority order unless the user directs otherwise. Do not leave known failures only in chat.
+- Close issues only with commit and verification evidence.
+- As a session nears its close, use the end-of-session-summary skill and run ./summary before defining the current repo state or handing off.
+
+
 - Work only in GitHub Codespaces.
 - Give one paste-ready command block, then wait for output before advancing.
 - Read .agents/skills/INTENT.md and .agents/skills/GLOSSARY.md before design changes.
@@ -11,7 +23,7 @@
 - Use codespaces-environment when tools or forwarded ports break.
 - Use codespaces-checkpoint only when the maintainer asks to commit or push.
 - Skills decide when and why; scripts/ executes repeatable workflows.
-- Human entry points: ./dev starts the dev server on port 5173; ./e2e runs automated pre-deploy checks.
+- Human entry points: ./dev starts the dev server on port 5173; ./smoke checks the dev-server path on port 5174; ./e2e runs automated pre-deploy checks; ./user-e2e prints the human browser checklist; ./issues lists outstanding work; ./summary prints handoff evidence.
 - Prefer scripts/preview.sh, scripts/verify.sh, scripts/build-wasm.sh, scripts/memory.sh, and scripts/check-live.sh over ad hoc chains.
 - No fakes, fallbacks, or placeholder success. Show real API values or a real error.
 - Fix only the reported issue. Do not guess struct fields; grep definitions first.

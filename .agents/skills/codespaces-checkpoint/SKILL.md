@@ -33,11 +33,18 @@ No work exists only inside one codespace volume.
 ## Script choice
 
 - Run bash scripts/verify.sh before committing code or config changes.
-- Run ./e2e before pushing a deploy change.
+- Before pushing a deploy change, run ./smoke and ./e2e.
+- For UI, canvas, storage, or visible WASM behavior changes, record user-assisted local e2e PASS, FAIL, or pending. Do not claim browser e2e passed from curl or Node checks.
 - When a script changes, update the relevant skill and AGENTS.md in the same checkpoint.
 - Confirm new shell scripts stage as mode 100755 in git diff --cached --summary.
 
 ## Issue handoff
 
-- If a checkpoint is blocked or a follow-up is out of scope, use github-issues instead of leaving it only in chat.
+- Before checkpointing, examine ./issues, update the relevant issue, and open a new issue for blocked or out-of-scope follow-up instead of leaving it only in chat.
+- Near session close, use end-of-session-summary and ./summary before final handoff.
 - When closing an issue from a checkpoint, cite the commit and verification command.
+
+## Test evidence gate
+
+- Name the exact test levels run: smoke, automated e2e, user-assisted local e2e, full verify, workflow, or live check.
+- Pending user-assisted local e2e blocks closing UI issues unless the human explicitly waives it.

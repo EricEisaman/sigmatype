@@ -1,7 +1,8 @@
 # SigmaType Scripts
 
 Run from the repo root in GitHub Codespaces. Human entry points are ./dev
-for the dev server and ./e2e for automated checks. Scripts are sequential
+for the dev server, ./e2e for automated checks, and ./issues for
+outstanding work. Scripts are sequential
 and memory-aware: Cargo defaults to 2 build jobs unless CARGO_BUILD_JOBS
 is set.
 
@@ -9,7 +10,9 @@ is set.
 | --- | --- |
 | scripts/dev.sh | Build WASM if missing, install web deps if missing, run Vite dev on port 5173 |
 | scripts/preview.sh | Build WASM and production shell, run Vite preview on port 4173 |
+| scripts/smoke.sh | Dev-server smoke: build WASM, start Vite dev on port 5174, curl index, entry module, favicon, and WASM assets |
 | scripts/e2e.sh | Pre-deploy e2e: build WASM, assert WASM values in Node, build shell, serve dist, curl index, favicon, and WASM asset |
+| scripts/user-e2e.sh | Print the user-assisted local dev server browser checklist |
 | scripts/verify.sh | Format, test, clippy, WASM build, web build, git status |
 | scripts/build-wasm.sh | Build sigma-wasm into web/src/wasm-pkg |
 | scripts/memory.sh | RAM, disk, generated sizes, top processes, listening ports |
@@ -22,9 +25,20 @@ Typical human flow from the repo root:
     ./dev
     ./e2e
 
-./dev starts the Vite dev server on port 5173. ./e2e runs automated
-pre-deploy checks and exits.
+./dev starts the Vite dev server on port 5173. At the start of a work
+session, run ./smoke when code or scripts changed, inspect the forwarded
+page through user-assisted local e2e, and suggest improvements before
+implementation. ./e2e runs automated pre-deploy checks and exits.
+./user-e2e prints the human browser checklist and report format.
 
 Forward port 5173 for dev or 4173 for preview in the Codespaces Ports tab.
 Stop the dev server before running e2e or verify so builds do not compete
 for RAM.
+
+./summary runs scripts/session-summary.sh, a read-only evidence report for
+end-of-session handoff. It prints branch, HEAD, working tree, diff stats,
+recent commits, open issues, and latest workflow runs when gh can read them.
+
+Smoke and user-assisted checks are different evidence. ./smoke proves the
+dev-server path serves on port 5174. User-assisted local e2e proves browser
+behavior on ./dev port 5173 with human feedback. Neither replaces ./e2e.

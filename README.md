@@ -36,7 +36,11 @@ Useful commands:
 | Command | Purpose |
 | --- | --- |
 | ./dev | Start the Vite dev server on port 5173 |
+| ./smoke | Build WASM, start Vite dev on port 5174, and curl index, entry module, favicon, and WASM assets |
 | ./e2e | Build WASM, assert WASM values in Node, build the shell, serve dist, and curl it |
+| ./user-e2e | Print the user-assisted local dev server browser checklist |
+| ./issues | List outstanding project issues; also supports search, view, all, and labels |
+| ./summary | Print read-only repo state evidence for end-of-session handoff |
 | bash scripts/preview.sh | Build and preview the production dist on port 4173 |
 | bash scripts/verify.sh | Format, test, clippy, WASM build, web build, and git status |
 | bash scripts/memory.sh | Inspect Codespaces RAM, disk, generated sizes, processes, and ports |
@@ -59,7 +63,9 @@ Codespaces memory.
 | web | Vite and TypeScript editor shell |
 | scripts | Repeatable build, dev, preview, verify, e2e, memory, API, and live-check workflows |
 | dev | Human entry point for the dev server |
+| smoke | Human entry point for dev-server smoke checks |
 | e2e | Human entry point for automated pre-deploy checks |
+| user-e2e | Human entry point for the browser checklist |
 | AGENTS.md | Entry point for coding agents working in this repository |
 | .agents | Skills, intent, and glossary for agent-assisted development |
 | .github/workflows/deploy.yml | GitHub Pages deployment workflow |
@@ -89,7 +95,14 @@ decisions in this repository instead of rediscovering local constraints every
 session.
 
 Start with AGENTS.md. Then use .agents/skills/INTENT.md for project intent
-and .agents/skills/GLOSSARY.md for shared vocabulary. Each skill is a small,
+and .agents/skills/GLOSSARY.md for shared vocabulary. Agents then examine
+open issues with ./issues before choosing work, align the work to the
+intentions above, update the relevant issue with evidence, and open a new
+issue for discovered blockers or follow-ups after searching for duplicates.
+The verify-sigmatype skill owns the smoke, automated e2e, and
+user-assisted local e2e test ladder.
+Near the end of a session, agents use the end-of-session-summary skill
+and ./summary to define the current repo state before handoff. Each skill is a small,
 composable instruction set for one kind of work:
 
 | Skill | Use it when |
@@ -110,13 +123,14 @@ decision repeats, it belongs in a skill.
 
 ## Development workflow
 
-1. Start the editor with ./dev and forward port 5173.
-2. Make one focused change at a time.
-3. Run bash scripts/verify.sh for code or config changes.
-4. Run ./e2e before pushing a deploy change.
-5. Review staged paths before committing.
-6. Push main to trigger the Pages workflow.
-7. Run bash scripts/check-live.sh after the workflow succeeds.
+1. At the start of a work session, run ./smoke when code or scripts changed, then run ./dev, forward port 5173, complete the user-assisted local e2e checklist, inspect the page, and suggest visual or workflow improvements.
+2. Examine ./issues and choose work aligned with the intentions above.
+3. Make one focused change at a time.
+4. Run bash scripts/verify.sh for code or config changes.
+5. Run ./smoke and ./e2e before pushing a deploy change. For UI changes, record the user-assisted local e2e result or mark it pending.
+6. Review staged paths before committing.
+7. Push main to trigger the Pages workflow.
+8. Run bash scripts/check-live.sh after the workflow succeeds.
 
 ## Deployment
 

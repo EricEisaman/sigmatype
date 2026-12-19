@@ -23,3 +23,9 @@ commands.
 Token boundary: Codespaces push access is not repo admin access. Use the codespaces-token-access skill before retrying forbidden settings APIs or proposing a PAT.
 
 Issue tracking: use github-issues for blocked work, bugs, decisions, and follow-ups that must survive the session. Search before creating and close only with evidence.
+
+Agent start protocol: align with the top-level goals, instruct the human to inspect the ./dev page on forwarded port 5173 and suggest improvements, examine outstanding issues with ./issues before choosing work, track active work in the relevant issue, fix in priority order unless directed otherwise, and open new issues for discovered blockers, human suggestions, or follow-ups.
+
+Session close protocol: as a session nears its close, use the end-of-session-summary skill and ./summary to define goal alignment, product state, code state, verification, issues, deployment, blockers, and the next action before handoff.
+
+Testing protocol: verify-sigmatype owns the test ladder. ./smoke proves the dev-server path serves, ./e2e proves automated WASM and preview checks, and user-assisted local e2e on ./dev port 5173 proves browser behavior with human feedback. Do not claim browser e2e passed from curl or Node checks.
