@@ -139,10 +139,15 @@ const sigmaExtrema = runVector(1, "add_extrema", {});
 if (totalPoints(sigmaExtrema) < pointsBeforeExtrema) {
   throw new Error("vector add extrema removed points");
 }
+const pointsBeforeInflections = totalPoints(sigmaExtrema);
+const sigmaInflections = runVector(1, "add_inflections", {});
+if (totalPoints(sigmaInflections) < pointsBeforeInflections) {
+  throw new Error("vector add inflections removed points");
+}
 const sigmaEllipse = JSON.parse(add_ellipse(1, 80, 80, 340, 340));
 assertEqual(
   sigmaEllipse.contour_count,
-  sigmaExtrema.contour_count + 1,
+  sigmaInflections.contour_count + 1,
   "vector boolean setup contour count",
 );
 const sigmaBoolean = runVector(1, "boolean", {
@@ -204,6 +209,11 @@ const cffPointsBeforeExtrema = totalPoints(cffKind);
 const cffExtrema = runVector(cffSigma.id, "add_extrema", {});
 if (totalPoints(cffExtrema) < cffPointsBeforeExtrema) {
   throw new Error("CFF vector add extrema removed points");
+}
+const cffPointsBeforeInflections = totalPoints(cffExtrema);
+const cffInflections = runVector(cffSigma.id, "add_inflections", {});
+if (totalPoints(cffInflections) < cffPointsBeforeInflections) {
+  throw new Error("CFF vector add inflections removed points");
 }
 const cffDiagAfter = JSON.parse(glyph_diagnostics(cffSigma.id));
 if (!Array.isArray(cffDiagAfter.tangent_breaks)) {

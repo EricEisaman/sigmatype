@@ -260,6 +260,15 @@ pub fn split_cubic(segment: &Segment, t: f64) -> (Segment, Segment) {
 
 /// Insert on-curve points at every curve extremum. Returns points added.
 pub fn add_extrema(contour: &mut Contour) -> usize {
+    add_curve_points(contour, extrema_ts)
+}
+
+/// Insert on-curve points at every curvature inflection. Returns points added.
+pub fn add_inflections(contour: &mut Contour) -> usize {
+    add_curve_points(contour, inflection_ts)
+}
+
+fn add_curve_points(contour: &mut Contour, ts_for_segment: fn(&Segment) -> Vec<f64>) -> usize {
     let segs = segments(contour);
     if segs.is_empty() {
         return 0;
@@ -278,7 +287,7 @@ pub fn add_extrema(contour: &mut Contour) -> usize {
             continue;
         }
         let mut pieces: Vec<(Segment, f64, f64)> = vec![(*segment, 0.0, 1.0)];
-        for t in extrema_ts(segment) {
+        for t in ts_for_segment(segment) {
             if let Some(index) = pieces.iter().position(|(_, lo, hi)| t > *lo && t < *hi) {
                 let (piece, lo, hi) = pieces[index];
                 let local = (t - lo) / (hi - lo);
@@ -774,6 +783,10 @@ mod tests {
         let ts = inflection_ts(&segs[0]);
         assert_eq!(ts.len(), 1);
         assert!(ts[0] > 0.2 && ts[0] < 0.8);
+        let mut edited = contour;
+        let added = add_inflections(&mut edited);
+        assert_eq!(added, 1);
+        assert_eq!(diagnostics(&[edited]).inflection_count, 0);
     }
 
     #[test]

@@ -193,6 +193,8 @@ try {
   await assertHintIncludes("Handle tension scaled", "vector tension");
   await clickVectorButton("Add extrema");
   await assertHintIncludes("xtrema", "vector add extrema");
+  await clickVectorButton("Add inflections");
+  await assertHintIncludes("nflection", "vector add inflections");
   await clickVectorButton("Reverse");
   await assertHintIncludes("Contour direction reversed", "vector reverse");
   const clearedInfo = await text(page, ".vector-selection-info");
@@ -245,6 +247,8 @@ try {
   await assertHintIncludes("Selection moved by numeric offset", "imported vector move");
   await clickVectorButton("Add extrema");
   await assertHintIncludes("xtrema", "imported vector add extrema");
+  await clickVectorButton("Add inflections");
+  await assertHintIncludes("nflection", "imported vector add inflections");
   await page.click("#reset-font");
   assertEqual(await text(page, "#font-family"), "Sigma Scholar", "reset font family");
   assertEqual(await text(page, "#glyph-count"), "2", "reset glyph count");

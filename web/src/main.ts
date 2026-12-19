@@ -1891,24 +1891,43 @@ function createVectorControlsRest(
   button(contourRow, "Set start", () => {
     runVectorOp("set_start", primaryParams(), "Start point set. Reselect points.", true);
   });
-  button(contourRow, "Add extrema", () => {
-    const before = detail
-      ? detail.contours.reduce((sum, contour) => sum + contour.points.length, 0)
-      : 0;
-    if (!runVectorOp("add_extrema", {}, "Extrema points added. Reselect points.", false)) {
-      return;
-    }
-    const after = detail
-      ? detail.contours.reduce((sum, contour) => sum + contour.points.length, 0)
-      : 0;
-    if (after === before) {
-      setHint("No extrema to add. Selection kept.");
-    } else {
-      clearSelection();
-      updateSelectedInfo();
-      draw();
-    }
-  });
+  const addCurvePointsButton = (
+    label: string,
+    op: string,
+    addedHint: string,
+    noneHint: string,
+  ): void => {
+    button(contourRow, label, () => {
+      const before = detail
+        ? detail.contours.reduce((sum, contour) => sum + contour.points.length, 0)
+        : 0;
+      if (!runVectorOp(op, {}, addedHint, false)) {
+        return;
+      }
+      const after = detail
+        ? detail.contours.reduce((sum, contour) => sum + contour.points.length, 0)
+        : 0;
+      if (after === before) {
+        setHint(noneHint);
+      } else {
+        clearSelection();
+        updateSelectedInfo();
+        draw();
+      }
+    });
+  };
+  addCurvePointsButton(
+    "Add extrema",
+    "add_extrema",
+    "Extrema points added. Reselect points.",
+    "No extrema to add. Selection kept.",
+  );
+  addCurvePointsButton(
+    "Add inflections",
+    "add_inflections",
+    "Inflection points added. Reselect points.",
+    "No inflections to add. Selection kept.",
+  );
 
   const kindRow = row("Point kind");
   const kinds = Array.of(

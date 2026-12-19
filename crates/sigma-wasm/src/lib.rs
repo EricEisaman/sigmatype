@@ -3,9 +3,9 @@
 use serde::Serialize;
 use sigma_export::ExportFormat;
 use sigma_geom::vector::{
-    AlignMode, BooleanOp, PointRef, add_extrema, align_points, apply_tension, boolean, diagnostics,
-    distribute_points, flip_points, reverse_contour, rotate_start, selection_bounds,
-    set_point_kind, transform_points,
+    AlignMode, BooleanOp, PointRef, add_extrema, add_inflections, align_points, apply_tension,
+    boolean, diagnostics, distribute_points, flip_points, reverse_contour, rotate_start,
+    selection_bounds, set_point_kind, transform_points,
 };
 use sigma_geom::{Contour, Point, PointKind};
 use sigma_model::{Font, Glyph, GlyphId};
@@ -652,6 +652,11 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
         "add_extrema" => {
             for contour in glyph.contours.iter_mut() {
                 add_extrema(contour);
+            }
+        }
+        "add_inflections" => {
+            for contour in glyph.contours.iter_mut() {
+                add_inflections(contour);
             }
         }
         "flip_horizontal" => flip_points(&mut glyph.contours, &refs, true),
