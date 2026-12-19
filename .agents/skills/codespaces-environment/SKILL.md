@@ -13,7 +13,7 @@ A fresh codespace reaches a passing verify chain from committed config alone.
 2. Compare against rust-toolchain.toml and .devcontainer/devcontainer.json.
 3. Encode every install in devcontainer features or postCreateCommand.
 4. Source the Cargo environment in command chains until PATH is guaranteed.
-5. Forward port 5173 for Vite dev and 4173 for Vite preview.
+5. Run ./dev and forward port 5173, or bash scripts/preview.sh and forward port 4173.
 6. Put secrets in Codespaces secrets. Never commit them to the repo.
 7. Rebuild the container after any devcontainer edit, then recheck versions.
 8. Enable prebuilds only after setup is stable and verified.
@@ -30,3 +30,9 @@ A fresh codespace reaches a passing verify chain from committed config alone.
 ## Done when
 - Versions print in a fresh terminal with no manual setup.
 - The forwarded Vite port opens and reports WASM ready.
+
+## Script choice
+
+- ./dev runs scripts/dev.sh, which builds WASM if missing and installs web deps if missing.
+- scripts/preview.sh rebuilds WASM and dist before serving port 4173.
+- Run bash scripts/memory.sh when ports, tooling, or container state look wrong.

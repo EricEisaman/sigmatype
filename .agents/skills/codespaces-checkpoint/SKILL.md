@@ -29,3 +29,10 @@ No work exists only inside one codespace volume.
 ## Done when
 - Git status is clean or shows only intentional uncommitted work.
 - The branch is pushed and the commit is visible on the remote.
+
+## Script choice
+
+- Run bash scripts/verify.sh before committing code or config changes.
+- Run ./e2e before pushing a deploy change.
+- When a script changes, update the relevant skill and AGENTS.md in the same checkpoint.
+- Confirm new shell scripts stage as mode 100755 in git diff --cached --summary.

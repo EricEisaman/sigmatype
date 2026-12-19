@@ -18,7 +18,7 @@ Heavy builds finish without OOM kills or disk exhaustion.
 7. Use cargo clean only when disk is critical. Rebuilds cost time and RAM.
 8. Rerun the report, then the verify-sigmatype chain.
 
-    bash .agents/skills/codespaces-memory/scripts/memory-report.sh
+    bash scripts/memory.sh
     CARGO_BUILD_JOBS=2 cargo test --workspace
 
 ## Rules
@@ -31,3 +31,9 @@ Heavy builds finish without OOM kills or disk exhaustion.
 ## Done when
 - The report shows RAM and disk headroom.
 - The verify chain completes with no Killed process.
+
+## Script choice
+
+- Run bash scripts/memory.sh before heavy builds and after exit code 137.
+- scripts/lib.sh defaults CARGO_BUILD_JOBS to 2 for scripted builds.
+- Stop ./dev or scripts/preview.sh before scripts/verify.sh or ./e2e.

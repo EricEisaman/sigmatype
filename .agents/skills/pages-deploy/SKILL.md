@@ -27,3 +27,10 @@ GitHub Actions builds tested Rust, WASM, and web output, then deploys Pages.
 ## Done when
 - The workflow run is green.
 - The live page shows real sigma-wasm values, not loading or error state.
+
+## Local scripts
+
+- Before pushing a deploy change, run ./e2e.
+- To reproduce the production artifact locally, run bash scripts/preview.sh and forward port 4173.
+- After the workflow succeeds, run bash scripts/check-live.sh.
+- Do not treat ./dev as deploy proof; it serves the dev shell, not dist.

@@ -1,6 +1,6 @@
 ---
 name: verify-sigmatype
-description: Verify SigmaType changes with the exact Rust, WASM, and web chain. Use when finishing any Rust, WASM, web, config, or deploy change, and when tests, clippy, wasm-pack, or the web build fail.
+description: Verify SigmaType changes with scripts/verify.sh and scripts/e2e.sh. Use when finishing any Rust, WASM, web, config, or deploy change, and when tests, clippy, wasm-pack, or the web build fail.
 ---
 
 # Verify SigmaType
@@ -16,12 +16,8 @@ Prove the change with commands, per INTENT.md verification.
 5. End with git status --short.
 
     cd /workspaces/sigmatype && . "$HOME/.cargo/env"
-    cargo fmt --all
-    cargo test --workspace
-    cargo clippy --workspace --all-targets -- -D warnings
-    wasm-pack build crates/sigma-wasm --target web --out-dir "$PWD/web/src/wasm-pkg" --out-name sigma_wasm
-    cd web && npm run build && cd ..
-    git status --short
+    bash scripts/verify.sh
+    ./e2e
 
 ## Rules
 - Fix the first error only, then rerun the full chain.
@@ -30,3 +26,9 @@ Prove the change with commands, per INTENT.md verification.
 
 ## Done when
 - Every command above exits zero in one chain.
+
+## Script choice
+
+- Run scripts/verify.sh after Rust, WASM, web, or config changes.
+- Run ./e2e before a deploy push or when WASM exports change.
+- Use direct cargo, wasm-pack, or npm commands only to isolate a failing stage, then rerun the script.

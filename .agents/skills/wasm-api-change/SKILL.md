@@ -13,7 +13,7 @@ Rust exports, generated wasm-pkg, TypeScript imports, and DOM ids move together.
 2. Keep Font internal to Rust. Export scalars, String, or byte vectors.
 3. Use Option of String for optional text crossing the boundary.
 4. Add or update the sigma-wasm unit test for every exported value.
-5. Regenerate wasm-pkg with wasm-pack. Never hand-edit generated files.
+5. Regenerate wasm-pkg with bash scripts/build-wasm.sh. Never hand-edit generated files.
 6. Update main.ts imports and index.html element ids in the same change.
 7. Show a loading state until init resolves and an error state on rejection.
 8. Run the verify-sigmatype chain.
@@ -26,3 +26,9 @@ Rust exports, generated wasm-pkg, TypeScript imports, and DOM ids move together.
 ## Done when
 - Rust tests cover the exported values.
 - The web build passes against freshly generated wasm-pkg.
+
+## Script choice
+
+- Update scripts/e2e-wasm.mjs when exported names or expected values change.
+- Run ./e2e to execute the regenerated WASM in Node and serve dist.
+- Run bash scripts/verify.sh before checkpointing the API change.

@@ -16,5 +16,6 @@ Non-negotiables:
 
 Vocabulary: use GLOSSARY.md terms verbatim.
 Ambiguity: ask the maintainer one question at a time. Do not guess intent.
-Verification: cargo fmt, cargo test, cargo clippy with warnings denied,
-wasm-pack build for sigma-wasm, then npm run build in web.
+Verification: scripts/verify.sh for the full chain and scripts/e2e.sh
+before deploy. Skills decide when and why; scripts execute repeatable
+commands.

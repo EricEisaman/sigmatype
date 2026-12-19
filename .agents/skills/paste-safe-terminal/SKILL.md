@@ -27,3 +27,9 @@ One paste-ready command block lands exactly as written, per INTENT.md.
 ## Done when
 - The scan prints no suspicious lines.
 - The verify-sigmatype chain passes, or the first real error is reported.
+
+## Script choice
+
+- Prefer ./dev, ./e2e, or a committed script in scripts/ over pasting a long command chain again.
+- When the same chain repeats, add or extend a script and update the relevant skill in the same checkpoint.
+- Keep one-off inspection commands short and end edit chains with git status --short.

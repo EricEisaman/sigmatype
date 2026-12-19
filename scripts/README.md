@@ -1,7 +1,9 @@
 # SigmaType Scripts
 
-Run from the repo root in GitHub Codespaces. Scripts are sequential and
-memory-aware: Cargo defaults to 2 build jobs unless CARGO_BUILD_JOBS is set.
+Run from the repo root in GitHub Codespaces. Human entry points are ./dev
+for the dev server and ./e2e for automated checks. Scripts are sequential
+and memory-aware: Cargo defaults to 2 build jobs unless CARGO_BUILD_JOBS
+is set.
 
 | Script | Purpose |
 | --- | --- |
@@ -13,10 +15,13 @@ memory-aware: Cargo defaults to 2 build jobs unless CARGO_BUILD_JOBS is set.
 | scripts/memory.sh | RAM, disk, generated sizes, top processes, listening ports |
 | scripts/check-live.sh | Curl the GitHub Pages URL and assert SigmaType shell markers |
 
-Typical pre-deploy flow:
+Typical human flow from the repo root:
 
-    bash scripts/e2e.sh
-    bash scripts/dev.sh
+    ./dev
+    ./e2e
+
+./dev starts the Vite dev server on port 5173. ./e2e runs automated
+pre-deploy checks and exits.
 
 Forward port 5173 for dev or 4173 for preview in the Codespaces Ports tab.
 Stop the dev server before running e2e or verify so builds do not compete

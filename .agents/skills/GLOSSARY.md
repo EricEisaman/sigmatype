@@ -13,3 +13,5 @@
 - Export format: TTF, OTF, or WOFF2 output target.
 - Shell: TypeScript UI and canvas around the WASM core.
 - wasm-pkg: generated wasm-bindgen output consumed by the shell.
+
+**Convenience script**: A committed executable in scripts/ that owns a repeatable command chain. A skill decides when and why to run it; the script decides how.
