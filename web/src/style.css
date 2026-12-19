@@ -56,7 +56,7 @@ h1 {
 
 .status {
   border: 1px solid #164e63;
-  border-radius: 999px;
+  border-radius: 12px;
   padding: 6px 10px;
   color: #7dd3fc;
   background: #082f49;
@@ -277,7 +277,7 @@ dd {
   border: 1px solid #223041;
   background: #111722;
   color: #dbe4f0;
-  border-radius: 999px;
+  border-radius: 12px;
   padding: 7px 10px;
   font: inherit;
   cursor: pointer;
