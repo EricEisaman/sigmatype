@@ -100,12 +100,12 @@ impl ttf_parser::OutlineBuilder for OutlineCollector {
 fn name_value(face: &ttf_parser::Face<'_>, ids: &[u16]) -> Option<String> {
     for id in ids {
         for name in face.names() {
-            if name.name_id == *id {
-                if let Some(value) = name.to_string() {
-                    let trimmed = value.trim();
-                    if !trimmed.is_empty() {
-                        return Some(trimmed.to_string());
-                    }
+            if name.name_id == *id
+                && let Some(value) = name.to_string()
+            {
+                let trimmed = value.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
                 }
             }
         }
@@ -186,11 +186,11 @@ pub fn import_font(bytes: &[u8], face_index: u32) -> Result<ImportReport, Import
                 continue;
             }
             subtable.codepoints(|codepoint| {
-                if let Some(glyph_id) = subtable.glyph_index(codepoint) {
-                    if glyph_id.0 != 0 {
-                        cmap.entry(codepoint)
-                            .or_insert(GlyphId(u32::from(glyph_id.0)));
-                    }
+                if let Some(glyph_id) = subtable.glyph_index(codepoint)
+                    && glyph_id.0 != 0
+                {
+                    cmap.entry(codepoint)
+                        .or_insert(GlyphId(u32::from(glyph_id.0)));
                 }
             });
         }
@@ -233,10 +233,10 @@ pub fn import_font(bytes: &[u8], face_index: u32) -> Result<ImportReport, Import
         }
     }
     for glyph in &mut glyphs {
-        if glyph.name.starts_with("glyph") {
-            if let Some(codepoint) = glyph.unicodes.first() {
-                glyph.name = format!("uni{codepoint:04X}");
-            }
+        if glyph.name.starts_with("glyph")
+            && let Some(codepoint) = glyph.unicodes.first()
+        {
+            glyph.name = format!("uni{codepoint:04X}");
         }
     }
 

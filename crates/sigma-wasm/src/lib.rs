@@ -327,6 +327,134 @@ pub fn add_glyph(name: &str, codepoint: u32, clone_from: Option<u32>) -> Result<
 }
 
 #[wasm_bindgen]
+pub fn move_point(
+    id: u32,
+    contour_index: u32,
+    point_index: u32,
+    x: f64,
+    y: f64,
+) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.move_point(
+        GlyphId(id),
+        contour_index as usize,
+        point_index as usize,
+        x,
+        y,
+    )
+    .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
+}
+
+#[wasm_bindgen]
+pub fn add_contour(id: u32, points_json: &str, closed: bool) -> Result<String, JsValue> {
+    let points: Vec<Point> =
+        serde_json::from_str(points_json).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.add_contour(GlyphId(id), Contour::new(points, closed))
+        .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
+}
+
+#[wasm_bindgen]
+pub fn add_ellipse(
+    id: u32,
+    x_min: f64,
+    y_min: f64,
+    x_max: f64,
+    y_max: f64,
+) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.add_ellipse(GlyphId(id), x_min, y_min, x_max, y_max)
+        .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
+}
+
+#[wasm_bindgen]
+pub fn insert_point(
+    id: u32,
+    contour_index: u32,
+    after_index: u32,
+    x: f64,
+    y: f64,
+) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.insert_point(
+        GlyphId(id),
+        contour_index as usize,
+        after_index as usize,
+        x,
+        y,
+    )
+    .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
+}
+
+#[wasm_bindgen]
+pub fn delete_point(id: u32, contour_index: u32, point_index: u32) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.delete_point(GlyphId(id), contour_index as usize, point_index as usize)
+        .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
+}
+
+#[wasm_bindgen]
+pub fn cut_contour(id: u32, contour_index: u32, point_index: u32) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.cut_contour(GlyphId(id), contour_index as usize, point_index as usize)
+        .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
+}
+
+#[wasm_bindgen]
+pub fn slice_line(
+    id: u32,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    mode: &str,
+) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    let selected = font
+        .slice_line(GlyphId(id), x1, y1, x2, y2, mode)
+        .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(serde_json::json!({
+        "detail": detail,
+        "selected_contour": selected,
+    })
+    .to_string())
+}
+
+#[wasm_bindgen]
 pub fn reset_font() -> String {
     CURRENT_FONT.with(|cell| *cell.borrow_mut() = None);
     CURRENT_SOURCE.with(|cell| cell.borrow_mut().clear());

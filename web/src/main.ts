@@ -5,6 +5,13 @@ import init, {
   encode_current_font,
   glyph_detail,
   import_font,
+  add_contour,
+  add_ellipse,
+  cut_contour,
+  delete_point,
+  insert_point,
+  move_point,
+  slice_line,
   project_schema_version,
   reset_font,
   search_glyphs,
@@ -98,12 +105,115 @@ let glyphs: Array<GlyphSummary> = new Array<GlyphSummary>();
 let selectedId = 1;
 let detail: GlyphDetail | null = null;
 
+type Tool = "edit" | "pen" | "knife" | "scissors" | "measure" | "text" | "ellipse" | "hand";
+
+interface PointRef {
+  contourIndex: number;
+  pointIndex: number;
+}
+
+interface FontPoint {
+  x: number;
+  y: number;
+}
+
+interface MoveCommand {
+  glyphId: number;
+  contourIndex: number;
+  pointIndex: number;
+  from: FontPoint;
+  to: FontPoint;
+}
+
+interface ViewTransform {
+  scale: number;
+  originX: number;
+  baselineY: number;
+  width: number;
+  height: number;
+  contentWidth: number;
+  contentLeft: number;
+}
+
+let activeTool: Tool = "edit";
+let previousTool: Tool = "edit";
+let selectedPoint: PointRef | null = null;
+let hoverPoint: PointRef | null = null;
+let dragPoint: (PointRef & { from: FontPoint; moved: boolean }) | null = null;
+let panDrag: { startX: number; startY: number; panX: number; panY: number } | null = null;
+let measureStart: FontPoint | null = null;
+let measureEnd: FontPoint | null = null;
+let panX = 0;
+let panY = 0;
+let zoom = 1;
+let transform: ViewTransform | null = null;
+const undoStack: Array<MoveCommand> = new Array<MoveCommand>();
+const redoStack: Array<MoveCommand> = new Array<MoveCommand>();
+
+interface Backdrop {
+  image: HTMLImageElement;
+  name: string;
+  opacity: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  visible: boolean;
+  invert: boolean;
+  locked: boolean;
+}
+
+const backdrops = new Map<number, Backdrop>();
+let backdrop: Backdrop | null = null;
+let backdropDrag: { start: FontPoint; offsetX: number; offsetY: number } | null = null;
+let backdropFileInput: HTMLInputElement | null = null;
+let glyphFillOpacity = 1;
+let outlineOnly = false;
+let penPoints: Array<FontPoint> = new Array<FontPoint>();
+let penHover: FontPoint | null = null;
+let ellipseDrag: { start: FontPoint; current: FontPoint } | null = null;
+type KnifeMode = "add" | "break" | "slice";
+let knifeMode: KnifeMode = "add";
+let knifeDrag: { start: FontPoint; current: FontPoint } | null = null;
+let textProof = "HOH";
+let textOrigin: FontPoint = { x: 0, y: 0 };
+const proofCache = new Map<string, GlyphDetail | null>();
+
 function setText(id: string, value: string): void {
   byId<HTMLElement>(id).textContent = value;
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function plural(count: number, singular: string, pluralForm: string): string {
+  return count === 1 ? singular : pluralForm;
+}
+
+function updateSelectedInfo(): void {
+  if (!detail) {
+    setText("selected-glyph-info", "No glyph selected");
+    return;
+  }
+  let text = detail.name
+    + (detail.codepoint_label ? " · " + detail.codepoint_label : "")
+    + " · glyph " + String(detail.id)
+    + " · advance " + String(detail.advance)
+    + " · " + String(detail.contour_count) + " "
+    + plural(detail.contour_count, "contour", "contours")
+    + " · " + String(detail.point_count) + " "
+    + plural(detail.point_count, "point", "points");
+  if (selectedPoint) {
+    const point = detail.contours.at(selectedPoint.contourIndex)
+      ?.points.at(selectedPoint.pointIndex);
+    if (point) {
+      text += " · point " + String(selectedPoint.contourIndex)
+        + ":" + String(selectedPoint.pointIndex)
+        + " " + point.kind
+        + " (" + String(Math.round(point.x)) + ", " + String(Math.round(point.y)) + ")";
+    }
+  }
+  setText("selected-glyph-info", text);
 }
 
 function refreshSummary(summaryJson?: string): FontSummary {
@@ -156,7 +266,7 @@ function refreshGlyphs(query: string): Array<GlyphSummary> {
     "glyph-list-note",
     glyphs.length >= 200
       ? "Showing first 200 matches. Refine search."
-      : "Showing " + String(glyphs.length) + " glyphs.",
+      : "Showing " + String(glyphs.length) + " " + plural(glyphs.length, "glyph", "glyphs") + ".",
   );
   return glyphs;
 }
@@ -169,15 +279,17 @@ function selectGlyph(id: number): GlyphDetail {
     const glyph = glyphs.at(index);
     button.classList.toggle("active", glyph !== undefined && glyph.id === selectedId);
   });
-  setText(
-    "selected-glyph-info",
-    detail.name
-      + (detail.codepoint_label ? " · " + detail.codepoint_label : "")
-      + " · glyph " + String(detail.id)
-      + " · advance " + String(detail.advance)
-      + " · " + String(detail.contour_count) + " contours"
-      + " · " + String(detail.point_count) + " points",
-  );
+  selectedPoint = null;
+  hoverPoint = null;
+  measureStart = null;
+  measureEnd = null;
+  backdrop = backdrops.get(id) ?? null;
+  backdropDrag = null;
+  penPoints = new Array<FontPoint>();
+  penHover = null;
+  ellipseDrag = null;
+  syncBackdropControls();
+  updateSelectedInfo();
   draw();
   return detail;
 }
@@ -204,6 +316,87 @@ function midpoint(a: GlyphPoint, b: GlyphPoint): GlyphPoint {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, kind: "Corner" };
 }
 
+
+function traceContourPath(
+  contour: Contour,
+  offset: FontPoint,
+  mapX: (value: number) => number,
+  mapY: (value: number) => number,
+): void {
+  const points = contour.points;
+  if (points.length === 0) {
+    return;
+  }
+  const startIndex = points.findIndex((point) => point.kind !== "OffCurve");
+  let start: GlyphPoint;
+  let ordered: Array<GlyphPoint>;
+  if (startIndex >= 0) {
+    start = points.at(startIndex) as GlyphPoint;
+    ordered = points.slice(startIndex + 1).concat(points.slice(0, startIndex));
+  } else {
+    start = midpoint(points.at(points.length - 1) as GlyphPoint, points.at(0) as GlyphPoint);
+    ordered = points.slice();
+  }
+  const sequence = ordered.concat(Array.of(start));
+  context.moveTo(mapX(start.x + offset.x), mapY(start.y + offset.y));
+  let index = 0;
+  while (index < ordered.length) {
+    const point = sequence.at(index) as GlyphPoint;
+    const next = sequence.at(index + 1) as GlyphPoint;
+    const after = sequence.at(index + 2);
+    if (point.kind !== "OffCurve") {
+      context.lineTo(mapX(point.x + offset.x), mapY(point.y + offset.y));
+      index += 1;
+    } else if (next.kind !== "OffCurve") {
+      context.quadraticCurveTo(
+        mapX(point.x + offset.x),
+        mapY(point.y + offset.y),
+        mapX(next.x + offset.x),
+        mapY(next.y + offset.y),
+      );
+      index += 2;
+    } else if (after !== undefined && after.kind !== "OffCurve") {
+      context.bezierCurveTo(
+        mapX(point.x + offset.x),
+        mapY(point.y + offset.y),
+        mapX(next.x + offset.x),
+        mapY(next.y + offset.y),
+        mapX(after.x + offset.x),
+        mapY(after.y + offset.y),
+      );
+      index += 3;
+    } else {
+      const implied = midpoint(point, next);
+      context.quadraticCurveTo(
+        mapX(point.x + offset.x),
+        mapY(point.y + offset.y),
+        mapX(implied.x + offset.x),
+        mapY(implied.y + offset.y),
+      );
+      index += 1;
+    }
+  }
+  if (contour.closed) {
+    context.closePath();
+  }
+}
+
+function proofDetailForChar(character: string): GlyphDetail | null {
+  const cached = proofCache.get(character);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const codepoint = character.codePointAt(0) ?? 0;
+  const label = "U+" + codepoint.toString(16).toUpperCase().padStart(4, "0");
+  const found = JSON.parse(search_glyphs(label, 1)) as Array<GlyphSummary>;
+  const glyph = found.at(0);
+  const proof = glyph && glyph.unicodes.includes(codepoint)
+    ? JSON.parse(glyph_detail(glyph.id)) as GlyphDetail
+    : null;
+  proofCache.set(character, proof);
+  return proof;
+}
+
 function draw(): void {
   const rect = canvas.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) {
@@ -225,14 +418,32 @@ function draw(): void {
   const contentRight = Math.max(advance, bounds?.x_max ?? advance);
   const contentWidth = Math.max(1, contentRight - contentLeft);
   const contentHeight = Math.max(1, ascender - descender);
-  const scale = Math.min((width * 0.62) / contentWidth, (height * 0.72) / contentHeight);
-  const originX = width * 0.3 - contentLeft * scale;
-  const baselineY = height * 0.72;
+  const fitScale = Math.min((width * 0.62) / contentWidth, (height * 0.72) / contentHeight);
+  const scale = fitScale * zoom;
+  const originX = (width - contentWidth * scale) / 2 - contentLeft * scale + panX;
+  const baselineY = height * 0.72 + panY;
+  transform = { scale, originX, baselineY, width, height, contentWidth, contentLeft };
   const mapX = (value: number): number => originX + value * scale;
   const mapY = (value: number): number => baselineY - value * scale;
 
   context.fillStyle = "#0b0e13";
   context.fillRect(0, 0, width, height);
+  if (backdrop && backdrop.visible && backdrop.image.naturalWidth > 0) {
+    const imageHeightFont = (ascender - descender) * backdrop.scale;
+    const imageWidthFont = imageHeightFont
+      * (backdrop.image.naturalWidth / backdrop.image.naturalHeight);
+    context.save();
+    context.globalAlpha = backdrop.opacity;
+    context.filter = backdrop.invert ? "invert(1)" : "none";
+    context.drawImage(
+      backdrop.image,
+      mapX(backdrop.offsetX),
+      mapY(backdrop.offsetY + imageHeightFont),
+      imageWidthFont * scale,
+      imageHeightFont * scale,
+    );
+    context.restore();
+  }
   context.font = "12px Inter, ui-sans-serif, system-ui, sans-serif";
   context.textBaseline = "alphabetic";
   drawGuide("ascender", ascender, baselineY, scale, width);
@@ -255,76 +466,218 @@ function draw(): void {
     return;
   }
 
+  if (activeTool === "text" && textProof.length > 0) {
+    let cursorX = textOrigin.x;
+    context.beginPath();
+    for (const character of textProof) {
+      if (character === " ") {
+        cursorX += Math.round(units * 0.25);
+        continue;
+      }
+      const proof = proofDetailForChar(character);
+      if (!proof) {
+        cursorX += Math.round(units * 0.5);
+        continue;
+      }
+      for (const contour of proof.contours) {
+        traceContourPath(contour, { x: cursorX, y: textOrigin.y }, mapX, mapY);
+      }
+      cursorX += proof.advance;
+    }
+    context.fillStyle = "rgba(34, 211, 238, 0.16)";
+    context.fill("evenodd");
+    context.strokeStyle = "rgba(34, 211, 238, 0.75)";
+    context.lineWidth = 1.25;
+    context.stroke();
+    context.strokeStyle = "#22d3ee";
+    context.beginPath();
+    context.moveTo(mapX(textOrigin.x), mapY(textOrigin.y - 40));
+    context.lineTo(mapX(textOrigin.x), mapY(textOrigin.y + 40));
+    context.stroke();
+    context.fillStyle = "#a5f3fc";
+    context.fillText(textProof, mapX(textOrigin.x), mapY(textOrigin.y + ascender + 60));
+  }
+
   context.beginPath();
   for (const contour of detail.contours) {
-    const points = contour.points;
-    if (points.length === 0) {
-      continue;
+    if (contour.closed) {
+      traceContourPath(contour, { x: 0, y: 0 }, mapX, mapY);
     }
-    const startIndex = points.findIndex((point) => point.kind !== "OffCurve");
-    let start: GlyphPoint;
-    let ordered: Array<GlyphPoint>;
-    if (startIndex >= 0) {
-      start = points.at(startIndex) as GlyphPoint;
-      ordered = points.slice(startIndex + 1).concat(points.slice(0, startIndex));
-    } else {
-      start = midpoint(points.at(points.length - 1) as GlyphPoint, points.at(0) as GlyphPoint);
-      ordered = points.slice();
-    }
-    const sequence = ordered.concat(Array.of(start));
-    context.moveTo(mapX(start.x), mapY(start.y));
-    let index = 0;
-    while (index < ordered.length) {
-      const point = sequence.at(index) as GlyphPoint;
-      const next = sequence.at(index + 1) as GlyphPoint;
-      const after = sequence.at(index + 2);
-      if (point.kind !== "OffCurve") {
-        context.lineTo(mapX(point.x), mapY(point.y));
-        index += 1;
-      } else if (next.kind !== "OffCurve") {
-        context.quadraticCurveTo(mapX(point.x), mapY(point.y), mapX(next.x), mapY(next.y));
-        index += 2;
-      } else if (after !== undefined && after.kind !== "OffCurve") {
-        context.bezierCurveTo(
-          mapX(point.x),
-          mapY(point.y),
-          mapX(next.x),
-          mapY(next.y),
-          mapX(after.x),
-          mapY(after.y),
-        );
-        index += 3;
-      } else {
-        const implied = midpoint(point, next);
-        context.quadraticCurveTo(
-          mapX(point.x),
-          mapY(point.y),
-          mapX(implied.x),
-          mapY(implied.y),
-        );
-        index += 1;
-      }
-    }
-    context.closePath();
   }
+  context.save();
+  context.globalAlpha = outlineOnly ? 0 : glyphFillOpacity;
   context.fillStyle = "#f2f5f9";
   context.fill("evenodd");
+  context.restore();
   context.strokeStyle = "#7dd3fc";
-  context.lineWidth = 1.25;
+  context.lineWidth = outlineOnly || glyphFillOpacity < 0.5 ? 2 : 1.25;
   context.stroke();
 
+  context.beginPath();
   for (const contour of detail.contours) {
-    for (const point of contour.points) {
+    if (!contour.closed) {
+      traceContourPath(contour, { x: 0, y: 0 }, mapX, mapY);
+    }
+  }
+  context.strokeStyle = "#fb923c";
+  context.lineWidth = 2;
+  context.stroke();
+
+  if (penPoints.length > 0) {
+    context.strokeStyle = "#22d3ee";
+    context.fillStyle = "#22d3ee";
+    context.lineWidth = 1.5;
+    context.beginPath();
+    const first = penPoints.at(0) as FontPoint;
+    context.moveTo(mapX(first.x), mapY(first.y));
+    for (const point of penPoints.slice(1)) {
+      context.lineTo(mapX(point.x), mapY(point.y));
+    }
+    if (penHover) {
+      context.lineTo(mapX(penHover.x), mapY(penHover.y));
+    }
+    context.stroke();
+    for (const point of penPoints) {
       context.beginPath();
-      context.arc(mapX(point.x), mapY(point.y), 3, 0, Math.PI * 2);
+      context.arc(mapX(point.x), mapY(point.y), 5, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+
+  if (ellipseDrag) {
+    const xMin = Math.min(ellipseDrag.start.x, ellipseDrag.current.x);
+    const xMax = Math.max(ellipseDrag.start.x, ellipseDrag.current.x);
+    const yMin = Math.min(ellipseDrag.start.y, ellipseDrag.current.y);
+    const yMax = Math.max(ellipseDrag.start.y, ellipseDrag.current.y);
+    context.strokeStyle = "#22d3ee";
+    context.setLineDash(Array.of(6, 4));
+    context.beginPath();
+    context.ellipse(
+      mapX((xMin + xMax) / 2),
+      mapY((yMin + yMax) / 2),
+      Math.abs(xMax - xMin) * scale / 2,
+      Math.abs(yMax - yMin) * scale / 2,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    context.stroke();
+    context.strokeRect(mapX(xMin), mapY(yMax), (xMax - xMin) * scale, (yMax - yMin) * scale);
+    context.setLineDash(new Array<number>());
+  }
+
+  if (knifeDrag) {
+    const hits = knifeIntersections(knifeDrag.start, knifeDrag.current);
+    const contours = new Set(hits.map((hit) => hit.contourIndex));
+    context.strokeStyle = contours.size > 1 ? "#f87171" : "#22d3ee";
+    context.fillStyle = "#facc15";
+    context.lineWidth = 1.5;
+    context.setLineDash(Array.of(7, 4));
+    context.beginPath();
+    context.moveTo(mapX(knifeDrag.start.x), mapY(knifeDrag.start.y));
+    context.lineTo(mapX(knifeDrag.current.x), mapY(knifeDrag.current.y));
+    context.stroke();
+    context.setLineDash(new Array<number>());
+    for (const hit of hits) {
+      context.beginPath();
+      context.arc(mapX(hit.point.x), mapY(hit.point.y), 5, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.fillStyle = contours.size > 1 ? "#fecaca" : "#a5f3fc";
+    context.fillText(
+      knifeModeLabel(knifeMode) + ": " + String(hits.length) + " crossings, "
+        + String(contours.size) + " contours",
+      mapX(knifeDrag.current.x) + 10,
+      mapY(knifeDrag.current.y) - 10,
+    );
+  }
+
+  context.strokeStyle = "rgba(251, 191, 36, 0.28)";
+  context.lineWidth = 1;
+  for (const contour of detail.contours) {
+    const first = contour.points.at(0);
+    if (!first || contour.points.length < 2) {
+      continue;
+    }
+    context.beginPath();
+    context.moveTo(mapX(first.x), mapY(first.y));
+    for (let index = 1; index < contour.points.length; index += 1) {
+      const point = contour.points.at(index);
+      if (point) {
+        context.lineTo(mapX(point.x), mapY(point.y));
+      }
+    }
+    if (contour.closed) {
+      context.closePath();
+    }
+    context.stroke();
+  }
+
+  for (let contourIndex = 0; contourIndex < detail.contours.length; contourIndex += 1) {
+    const contour = detail.contours.at(contourIndex);
+    if (!contour) {
+      continue;
+    }
+    for (let pointIndex = 0; pointIndex < contour.points.length; pointIndex += 1) {
+      const point = contour.points.at(pointIndex);
+      if (!point) {
+        continue;
+      }
+      const selected = selectedPoint !== null
+        && selectedPoint.contourIndex === contourIndex
+        && selectedPoint.pointIndex === pointIndex;
+      const hovered = hoverPoint !== null
+        && hoverPoint.contourIndex === contourIndex
+        && hoverPoint.pointIndex === pointIndex;
+      if (selected || hovered) {
+        context.beginPath();
+        context.arc(mapX(point.x), mapY(point.y), selected ? 8 : 6, 0, Math.PI * 2);
+        context.strokeStyle = selected ? "#ffffff" : "#7dd3fc";
+        context.lineWidth = 1.5;
+        context.stroke();
+      }
+      context.beginPath();
+      context.arc(mapX(point.x), mapY(point.y), selected ? 4 : 3, 0, Math.PI * 2);
       if (point.kind === "OffCurve") {
         context.strokeStyle = "#fbbf24";
+        context.lineWidth = 1.5;
         context.stroke();
       } else {
         context.fillStyle = "#38bdf8";
         context.fill();
       }
     }
+  }
+
+  if (measureStart && measureEnd) {
+    const startX = mapX(measureStart.x);
+    const startY = mapY(measureStart.y);
+    const endX = mapX(measureEnd.x);
+    const endY = mapY(measureEnd.y);
+    const dx = measureEnd.x - measureStart.x;
+    const dy = measureEnd.y - measureStart.y;
+    const distance = Math.round(Math.hypot(dx, dy));
+    context.strokeStyle = "#22d3ee";
+    context.fillStyle = "#22d3ee";
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.moveTo(startX, startY);
+    context.lineTo(endX, endY);
+    context.stroke();
+    for (const endpoint of Array.of(Array.of(startX, startY), Array.of(endX, endY))) {
+      context.beginPath();
+      context.arc(endpoint.at(0) ?? 0, endpoint.at(1) ?? 0, 3, 0, Math.PI * 2);
+      context.fill();
+    }
+    const label = "dx " + String(dx) + " dy " + String(dy) + " dist " + String(distance);
+    context.font = "12px Inter, ui-sans-serif, system-ui, sans-serif";
+    const labelWidth = context.measureText(label).width + 16;
+    const labelX = Math.min(width - labelWidth - 8, Math.max(8, endX + 10));
+    const labelY = Math.max(24, endY - 10);
+    context.fillStyle = "rgba(8, 47, 73, 0.92)";
+    context.fillRect(labelX, labelY - 16, labelWidth, 22);
+    context.fillStyle = "#e0f2fe";
+    context.fillText(label, labelX + 8, labelY);
   }
 }
 
@@ -333,6 +686,7 @@ async function openFile(file: File): Promise<void> {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const opened = refreshSummary(import_font(bytes, 0));
+    clearHistory();
     setText(
       "import-status",
       "Opened " + file.name + ": " + opened.family + " " + opened.style
@@ -402,6 +756,7 @@ function addGlyphFromForm(): void {
 
 function resetSample(): void {
   refreshSummary(reset_font());
+  clearHistory();
   searchInput.value = "";
   refreshGlyphs("");
   selectGlyph(1);
@@ -464,6 +819,7 @@ async function agentCall(
     const opened = refreshSummary(
       import_font(base64ToBytes(stringParam(params, "data")), faceIndex),
     );
+    clearHistory();
     searchInput.value = "";
     refreshGlyphs("");
     selectGlyph(0);
@@ -479,6 +835,27 @@ async function agentCall(
     refreshGlyphs(searchInput.value);
     selectGlyph(added.id);
     return added;
+  }
+  if (method === "move_point") {
+    const id = numberParam(params, "id");
+    if (id !== selectedId) {
+      selectGlyph(id);
+    }
+    const moved = commitMove(
+      numberParam(params, "contour_index"),
+      numberParam(params, "point_index"),
+      { x: numberParam(params, "x"), y: numberParam(params, "y") },
+    );
+    if (!moved) {
+      throw new Error("move_point failed");
+    }
+    return moved;
+  }
+  if (method === "undo") {
+    return undoMove();
+  }
+  if (method === "redo") {
+    return redoMove();
   }
   if (method === "encode_project_base64") {
     return bytesToBase64(encode_current_font());
@@ -510,6 +887,1467 @@ window.addEventListener("message", (event: MessageEvent) => {
     .catch((error: unknown) => {
       window.postMessage({ id, error: errorMessage(error) }, event.origin);
     });
+});
+
+interface ToolButtonSpec {
+  tool: Tool | "planned" | "fit";
+  label: string;
+  shortcut: string;
+  title: string;
+  disabled: boolean;
+}
+
+function setHint(text: string): void {
+  const hint = document.getElementById("tool-hint");
+  if (hint) {
+    hint.textContent = text;
+  }
+}
+
+function setTool(tool: Tool): void {
+  activeTool = tool;
+  if (tool !== "pen") {
+    penPoints = new Array<FontPoint>();
+    penHover = null;
+  }
+  if (tool !== "ellipse") {
+    ellipseDrag = null;
+  }
+  if (tool !== "knife") {
+    knifeDrag = null;
+  }
+  const knifeModes = document.querySelector<HTMLElement>(".knife-modes");
+  if (knifeModes) {
+    knifeModes.style.display = tool === "knife" ? "flex" : "none";
+  }
+  document.querySelectorAll<HTMLButtonElement>(".tool-button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.tool === tool);
+  });
+  canvas.style.cursor = tool === "hand"
+    ? "grab"
+    : tool === "text"
+      ? "text"
+      : tool === "edit"
+        ? "default"
+        : "crosshair";
+  if (tool === "edit") {
+    setHint("Edit: drag blue on-curve or yellow off-curve points. Arrows nudge, Shift arrows move 10.");
+  } else if (tool === "pen") {
+    setHint("Pen: click corner points. Enter, double-click, or click the first point closes the contour. Backspace removes a point, Esc cancels.");
+  } else if (tool === "knife") {
+    setHint(knifeModeHint());
+  } else if (tool === "scissors") {
+    setHint("Scissors: click a point or segment to cut the contour open. Shift-click a point deletes it.");
+  } else if (tool === "measure") {
+    setHint("Measure: drag on canvas to read dx, dy, and distance in font units.");
+  } else if (tool === "text") {
+    setHint("Text: click to place the proof origin, then type. Backspace edits, Esc returns to Edit.");
+  } else if (tool === "ellipse") {
+    setHint("Ellipse: drag a bounding box. Hold Shift for a circle.");
+  } else {
+    setHint("Hand: drag to pan. Mouse wheel zooms, 0 fits glyph.");
+  }
+  draw();
+}
+
+function fitView(): void {
+  panX = 0;
+  panY = 0;
+  zoom = 1;
+  setHint("Fit glyph view. Edit with V, measure with L, pan with H or Space.");
+  draw();
+}
+
+function clearHistory(): void {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  selectedPoint = null;
+  hoverPoint = null;
+  dragPoint = null;
+  measureStart = null;
+  measureEnd = null;
+  penPoints = new Array<FontPoint>();
+  penHover = null;
+  ellipseDrag = null;
+  proofCache.clear();
+}
+
+function syncFillControls(): void {
+  document.querySelectorAll<HTMLInputElement>(".glyph-fill-opacity").forEach((input) => {
+    input.value = String(Math.round(glyphFillOpacity * 100));
+  });
+  document.querySelectorAll<HTMLSpanElement>(".glyph-fill-value").forEach((value) => {
+    value.textContent = String(Math.round(glyphFillOpacity * 100)) + "%";
+  });
+  document.querySelectorAll<HTMLInputElement>(".glyph-outline-only").forEach((input) => {
+    input.checked = outlineOnly;
+  });
+}
+
+function createFillControls(container: HTMLElement): void {
+  const fillLabel = document.createElement("label");
+  fillLabel.className = "backdrop-control";
+  const fillText = document.createElement("span");
+  fillText.textContent = "Glyph fill";
+  const fill = document.createElement("input");
+  fill.className = "glyph-fill-opacity";
+  fill.type = "range";
+  fill.min = "0";
+  fill.max = "100";
+  fill.value = "100";
+  fill.addEventListener("input", () => {
+    glyphFillOpacity = Number(fill.value) / 100;
+    if (glyphFillOpacity > 0) {
+      outlineOnly = false;
+    }
+    syncFillControls();
+    draw();
+  });
+  const fillValue = document.createElement("span");
+  fillValue.className = "slider-value glyph-fill-value";
+  fillValue.textContent = "100%";
+  fillLabel.append(fillText, fill, fillValue);
+  container.append(fillLabel);
+
+  const outlineLabel = document.createElement("label");
+  outlineLabel.className = "backdrop-control";
+  const outlineText = document.createElement("span");
+  outlineText.textContent = "Outline only";
+  const outline = document.createElement("input");
+  outline.className = "glyph-outline-only";
+  outline.type = "checkbox";
+  outline.addEventListener("change", () => {
+    outlineOnly = outline.checked;
+    syncFillControls();
+    setHint(outlineOnly ? "Outline-only view. Press F to restore fill." : "Glyph fill shown.");
+    draw();
+  });
+  outlineLabel.append(outlineText, outline);
+  container.append(outlineLabel);
+}
+
+function setEditorTab(tab: string): void {
+  document.querySelectorAll<HTMLButtonElement>(".editor-tab").forEach((button) => {
+    button.classList.toggle("active", button.dataset.tab === tab);
+  });
+  document.querySelectorAll<HTMLDivElement>(".editor-tab-panel").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.panel !== tab);
+  });
+}
+
+function createEditorTabs(): void {
+  const parent = canvas.parentElement;
+  if (!parent) {
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "editor-tabs-wrap";
+  const tabBar = document.createElement("div");
+  tabBar.className = "editor-tabs";
+  tabBar.setAttribute("role", "tablist");
+  tabBar.setAttribute("aria-label", "Editor panels");
+  const panels = document.createElement("div");
+  panels.className = "editor-tab-panels";
+  const panelById = new Map<string, HTMLDivElement>();
+  const specs = Array.of(
+    { id: "tools", label: "Tools" },
+    { id: "backdrop", label: "Backdrop" },
+    { id: "workflow", label: "Workflow" },
+    { id: "view", label: "View" },
+  );
+  for (const spec of specs) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "editor-tab";
+    button.dataset.tab = spec.id;
+    button.textContent = spec.label;
+    button.addEventListener("click", () => {
+      setEditorTab(spec.id);
+    });
+    tabBar.append(button);
+    const panel = document.createElement("div");
+    panel.className = "editor-tab-panel";
+    panel.dataset.panel = spec.id;
+    panels.append(panel);
+    panelById.set(spec.id, panel);
+  }
+  wrap.append(tabBar, panels);
+  parent.insertBefore(wrap, canvas);
+
+  const workflow = document.querySelector(".workflow-bar");
+  const toolbar = document.querySelector(".editor-toolbar");
+  const backdropControls = document.querySelector(".backdrop-controls");
+  const workflowPanel = panelById.get("workflow");
+  const toolsPanel = panelById.get("tools");
+  const backdropPanel = panelById.get("backdrop");
+  const viewPanel = panelById.get("view");
+  if (workflow && workflowPanel) workflowPanel.append(workflow);
+  if (toolbar && toolsPanel) toolsPanel.append(toolbar);
+  if (backdropControls && backdropPanel) backdropPanel.append(backdropControls);
+  if (backdropPanel) createFillControls(backdropPanel);
+  if (viewPanel) {
+    viewPanel.className = "editor-tab-panel view-controls";
+    createFillControls(viewPanel);
+    const fit = document.createElement("button");
+    fit.type = "button";
+    fit.className = "tool-button";
+    fit.textContent = "Fit 0";
+    fit.addEventListener("click", fitView);
+    const hint = document.createElement("span");
+    hint.className = "tool-hint";
+    hint.textContent = "View: glyph fill opacity, outline-only F, fit 0, wheel zoom, H or Space pan.";
+    viewPanel.append(fit, hint);
+  }
+  setEditorTab("tools");
+  syncFillControls();
+}
+
+function setWorkflowStage(stage: string): void {
+  document.querySelectorAll<HTMLButtonElement>(".workflow-button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.stage === stage);
+  });
+  if (stage === "concept") {
+    setEditorTab("backdrop");
+    setTool("edit");
+    setHint("Concept: upload a sketch backdrop with Shift+B. Align key letters like n to baseline, x-height, stems, contrast, and advance width.");
+  } else if (stage === "digitize") {
+    setEditorTab("tools");
+    setTool("edit");
+    setHint("Digitize: Edit V drags points, Pen P draws contours, Knife J inserts points, Scissors Q cuts, Ellipse O drags ovals.");
+  } else if (stage === "extend") {
+    setEditorTab("workflow");
+    codepointInput.focus();
+    codepointInput.select();
+    setHint("Extend: add or clone glyphs for coverage first, then refine components, anchors, metrics, and naming.");
+  } else if (stage === "spacing") {
+    setEditorTab("tools");
+    setTool("measure");
+    setHint("Spacing and kerning: measure sidebearings now. Pair proofing for AV, To, and We plus kern editing are planned.");
+  } else if (stage === "features") {
+    setEditorTab("workflow");
+    setHint("Features: OpenType alternates, ligatures, stylistic sets, and feature code are planned after core editing and export.");
+  } else if (stage === "proof") {
+    setEditorTab("workflow");
+    setHint("Proof: real text in sizes and languages, print checks, browser rendering, and interpolation checks are planned.");
+  } else if (stage === "export") {
+    setEditorTab("workflow");
+    setHint("Export and QA: TrueType export, validation, mastering checks, and OTF, TTF, WOFF2 output are planned. No fake export is exposed.");
+  }
+}
+
+function createWorkflowBar(): void {
+  const parent = canvas.parentElement;
+  if (!parent) {
+    return;
+  }
+  const bar = document.createElement("div");
+  bar.className = "workflow-bar";
+  bar.setAttribute("role", "navigation");
+  bar.setAttribute("aria-label", "Font design workflow");
+  const stages = Array.of(
+    { id: "concept", label: "1 Concept", title: "Sketch, key letters, backdrop alignment (Alt+1)" },
+    { id: "digitize", label: "2 Digitize", title: "Bezier outlines and point editing (Alt+2)" },
+    { id: "extend", label: "3 Extend", title: "Character set, components, family planning (Alt+3)" },
+    { id: "spacing", label: "4 Spacing", title: "Sidebearings and kerning pairs (Alt+4)" },
+    { id: "features", label: "5 Features", title: "OpenType features and hinting decisions (Alt+5)" },
+    { id: "proof", label: "6 Proof", title: "Real text, sizes, languages, rendering checks (Alt+6)" },
+    { id: "export", label: "7 Export QA", title: "Compile, validate, master, export binaries (Alt+7)" },
+  );
+  for (const stage of stages) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = stage.id === "digitize" ? "workflow-button active" : "workflow-button";
+    button.dataset.stage = stage.id;
+    button.title = stage.title;
+    button.textContent = stage.label;
+    button.addEventListener("click", () => {
+      setWorkflowStage(stage.id);
+    });
+    bar.append(button);
+  }
+  parent.insertBefore(bar, canvas);
+}
+
+function backdropInput(id: string): HTMLInputElement | null {
+  return document.getElementById(id) as HTMLInputElement | null;
+}
+
+function syncBackdropControls(): void {
+  const status = document.getElementById("backdrop-status");
+  const opacity = backdropInput("backdrop-opacity");
+  const scale = backdropInput("backdrop-scale");
+  const offsetX = backdropInput("backdrop-x");
+  const offsetY = backdropInput("backdrop-y");
+  const visible = backdropInput("backdrop-visible");
+  const invert = backdropInput("backdrop-invert");
+  const locked = backdropInput("backdrop-locked");
+  const clear = document.getElementById("backdrop-clear") as HTMLButtonElement | null;
+  const disabled = backdrop === null;
+  for (const input of Array.of(opacity, scale, offsetX, offsetY, visible, invert, locked)) {
+    if (input) {
+      input.disabled = disabled;
+    }
+  }
+  if (clear) {
+    clear.disabled = disabled;
+  }
+  if (status) {
+    status.textContent = backdrop ? backdrop.name : "No backdrop for this glyph";
+  }
+  const opacityValue = document.getElementById("backdrop-opacity-value");
+  const scaleValue = document.getElementById("backdrop-scale-value");
+  if (opacityValue) {
+    opacityValue.textContent = backdrop ? String(Math.round(backdrop.opacity * 100)) + "%" : "--";
+  }
+  if (scaleValue) {
+    scaleValue.textContent = backdrop ? String(Math.round(backdrop.scale * 100)) + "%" : "--";
+  }
+  if (!backdrop) {
+    return;
+  }
+  if (opacity) opacity.value = String(Math.round(backdrop.opacity * 100));
+  if (scale) scale.value = String(Math.round(backdrop.scale * 100));
+  if (offsetX) offsetX.value = String(Math.round(backdrop.offsetX));
+  if (offsetY) offsetY.value = String(Math.round(backdrop.offsetY));
+  if (visible) visible.checked = backdrop.visible;
+  if (invert) invert.checked = backdrop.invert;
+  if (locked) locked.checked = backdrop.locked;
+}
+
+function updateBackdropFromControls(): void {
+  if (!backdrop) {
+    return;
+  }
+  const opacity = backdropInput("backdrop-opacity");
+  const scale = backdropInput("backdrop-scale");
+  const offsetX = backdropInput("backdrop-x");
+  const offsetY = backdropInput("backdrop-y");
+  const visible = backdropInput("backdrop-visible");
+  const invert = backdropInput("backdrop-invert");
+  const locked = backdropInput("backdrop-locked");
+  if (opacity) backdrop.opacity = Number(opacity.value) / 100;
+  if (scale) backdrop.scale = Number(scale.value) / 100;
+  if (offsetX) backdrop.offsetX = Number(offsetX.value) || 0;
+  if (offsetY) backdrop.offsetY = Number(offsetY.value) || 0;
+  if (visible) backdrop.visible = visible.checked;
+  if (invert) backdrop.invert = invert.checked;
+  if (locked) backdrop.locked = locked.checked;
+  const opacityValue = document.getElementById("backdrop-opacity-value");
+  const scaleValue = document.getElementById("backdrop-scale-value");
+  if (opacityValue) opacityValue.textContent = String(Math.round(backdrop.opacity * 100)) + "%";
+  if (scaleValue) scaleValue.textContent = String(Math.round(backdrop.scale * 100)) + "%";
+  draw();
+}
+
+function loadBackdropFile(file: File): void {
+  const image = new Image();
+  const objectUrl = URL.createObjectURL(file);
+  image.onload = () => {
+    backdrop = {
+      image,
+      name: file.name,
+      opacity: 0.45,
+      scale: 1,
+      offsetX: 0,
+      offsetY: summary?.descender ?? -200,
+      visible: true,
+      invert: true,
+      locked: true,
+    };
+    backdrops.set(selectedId, backdrop);
+    syncBackdropControls();
+    setHint("Backdrop loaded for this glyph. Unlock it to drag alignment, B toggles visibility.");
+    draw();
+  };
+  image.onerror = () => {
+    URL.revokeObjectURL(objectUrl);
+    setHint("Could not load backdrop image " + file.name + ".");
+  };
+  image.src = objectUrl;
+}
+
+function createBackdropControls(): void {
+  const parent = canvas.parentElement;
+  if (!parent) {
+    return;
+  }
+  const controls = document.createElement("div");
+  controls.className = "backdrop-controls";
+  controls.setAttribute("aria-label", "Sketch backdrop controls");
+
+  const title = document.createElement("strong");
+  title.textContent = "Backdrop";
+  controls.append(title);
+
+  const file = document.createElement("input");
+  file.id = "backdrop-file";
+  file.type = "file";
+  file.accept = "image/*";
+  backdropFileInput = file;
+  file.addEventListener("change", () => {
+    const selected = file.files?.item(0);
+    if (selected) {
+      loadBackdropFile(selected);
+    }
+    file.value = "";
+  });
+  controls.append(file);
+
+  const makeControl = (labelText: string, input: HTMLInputElement): HTMLLabelElement => {
+    const label = document.createElement("label");
+    label.className = "backdrop-control";
+    const text = document.createElement("span");
+    text.textContent = labelText;
+    label.append(text, input);
+    input.addEventListener("input", updateBackdropFromControls);
+    input.addEventListener("change", updateBackdropFromControls);
+    return label;
+  };
+
+  const opacity = document.createElement("input");
+  opacity.id = "backdrop-opacity";
+  opacity.type = "range";
+  opacity.min = "0";
+  opacity.max = "100";
+  opacity.value = "45";
+  const opacityControl = makeControl("Backdrop opacity", opacity);
+  const opacityValue = document.createElement("span");
+  opacityValue.id = "backdrop-opacity-value";
+  opacityValue.className = "slider-value";
+  opacityValue.textContent = "45%";
+  opacityControl.append(opacityValue);
+  controls.append(opacityControl);
+
+  const scale = document.createElement("input");
+  scale.id = "backdrop-scale";
+  scale.type = "range";
+  scale.min = "10";
+  scale.max = "300";
+  scale.value = "100";
+  const scaleControl = makeControl("Backdrop scale", scale);
+  const scaleValue = document.createElement("span");
+  scaleValue.id = "backdrop-scale-value";
+  scaleValue.className = "slider-value";
+  scaleValue.textContent = "100%";
+  scaleControl.append(scaleValue);
+  controls.append(scaleControl);
+
+  const offsetX = document.createElement("input");
+  offsetX.id = "backdrop-x";
+  offsetX.type = "number";
+  offsetX.step = "10";
+  offsetX.value = "0";
+  controls.append(makeControl("X", offsetX));
+
+  const offsetY = document.createElement("input");
+  offsetY.id = "backdrop-y";
+  offsetY.type = "number";
+  offsetY.step = "10";
+  offsetY.value = "-200";
+  controls.append(makeControl("Y", offsetY));
+
+  const visible = document.createElement("input");
+  visible.id = "backdrop-visible";
+  visible.type = "checkbox";
+  visible.checked = true;
+  controls.append(makeControl("Show", visible));
+
+  const invert = document.createElement("input");
+  invert.id = "backdrop-invert";
+  invert.type = "checkbox";
+  invert.checked = true;
+  controls.append(makeControl("Invert", invert));
+
+  const locked = document.createElement("input");
+  locked.id = "backdrop-locked";
+  locked.type = "checkbox";
+  locked.checked = true;
+  controls.append(makeControl("Lock", locked));
+
+  const clear = document.createElement("button");
+  clear.id = "backdrop-clear";
+  clear.type = "button";
+  clear.className = "tool-button";
+  clear.textContent = "Clear";
+  clear.addEventListener("click", () => {
+    backdrops.delete(selectedId);
+    backdrop = null;
+    syncBackdropControls();
+    setHint("Backdrop cleared for this glyph.");
+    draw();
+  });
+  controls.append(clear);
+
+  const status = document.createElement("span");
+  status.id = "backdrop-status";
+  status.className = "tool-hint";
+  status.textContent = "No backdrop for this glyph";
+  controls.append(status);
+
+  parent.insertBefore(controls, canvas);
+}
+
+function createToolbar(): void {
+  const parent = canvas.parentElement;
+  if (!parent) {
+    return;
+  }
+  const toolbar = document.createElement("div");
+  toolbar.className = "editor-toolbar";
+  toolbar.setAttribute("role", "toolbar");
+  toolbar.setAttribute("aria-label", "Glyph editing tools");
+  const specs: Array<ToolButtonSpec> = Array.of(
+    { tool: "edit", label: "Edit", shortcut: "V", title: "Edit points (V or A)", disabled: false },
+    { tool: "pen", label: "Pen", shortcut: "P", title: "Pen tool (P)", disabled: false },
+    { tool: "knife", label: "Knife", shortcut: "J", title: "Knife tool (J)", disabled: false },
+    { tool: "scissors", label: "Scissors", shortcut: "Q", title: "Scissors tool (Q)", disabled: false },
+    { tool: "measure", label: "Measure", shortcut: "L", title: "Measure tool (L)", disabled: false },
+    { tool: "text", label: "Text", shortcut: "T", title: "Text proof tool (T)", disabled: false },
+    { tool: "ellipse", label: "Ellipse", shortcut: "O", title: "Ellipse tool (O)", disabled: false },
+    { tool: "hand", label: "Hand", shortcut: "H", title: "Hand pan tool (H or Space)", disabled: false },
+    { tool: "fit", label: "Fit", shortcut: "0", title: "Fit glyph view (0)", disabled: false },
+  );
+  for (const spec of specs) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tool-button";
+    button.dataset.tool = spec.tool;
+    button.title = spec.title;
+    button.disabled = spec.disabled;
+    const label = document.createElement("span");
+    label.textContent = spec.label;
+    const shortcut = document.createElement("kbd");
+    shortcut.textContent = spec.shortcut;
+    button.append(label, shortcut);
+    const tool = spec.tool;
+    if (tool === "fit") {
+      button.addEventListener("click", fitView);
+    } else if (tool !== "planned") {
+      button.addEventListener("click", () => {
+        setTool(tool);
+      });
+    }
+    toolbar.append(button);
+  }
+  const hint = document.createElement("span");
+  hint.id = "tool-hint";
+  hint.className = "tool-hint";
+  toolbar.append(hint);
+  const knifeModes = document.createElement("div");
+  knifeModes.className = "knife-modes";
+  knifeModes.style.display = "none";
+  knifeModes.setAttribute("aria-label", "Knife modes");
+  const modeSpecs: Array<{ mode: KnifeMode; label: string }> = Array.of(
+    { mode: "add", label: "Add nodes" },
+    { mode: "break", label: "Break contour" },
+    { mode: "slice", label: "Slice contour" },
+  );
+  for (const spec of modeSpecs) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = spec.mode === knifeMode ? "tool-button knife-mode-button active" : "tool-button knife-mode-button";
+    button.dataset.mode = spec.mode;
+    button.textContent = spec.label;
+    button.title = spec.label + " knife mode. Tap J to cycle.";
+    button.addEventListener("click", () => {
+      setTool("knife");
+      setKnifeMode(spec.mode);
+    });
+    knifeModes.append(button);
+  }
+  toolbar.append(knifeModes);
+  parent.insertBefore(toolbar, canvas);
+}
+
+function screenToFont(clientX: number, clientY: number): FontPoint {
+  const currentTransform = transform;
+  if (!currentTransform) {
+    return { x: 0, y: 0 };
+  }
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: Math.round(((clientX - rect.left) - currentTransform.originX) / currentTransform.scale),
+    y: Math.round((currentTransform.baselineY - (clientY - rect.top)) / currentTransform.scale),
+  };
+}
+
+function fontToScreen(point: FontPoint): FontPoint {
+  const currentTransform = transform;
+  if (!currentTransform) {
+    return { x: 0, y: 0 };
+  }
+  return {
+    x: currentTransform.originX + point.x * currentTransform.scale,
+    y: currentTransform.baselineY - point.y * currentTransform.scale,
+  };
+}
+
+function pointAt(clientX: number, clientY: number): PointRef | null {
+  if (!detail) {
+    return null;
+  }
+  const rect = canvas.getBoundingClientRect();
+  const localX = clientX - rect.left;
+  const localY = clientY - rect.top;
+  let best: PointRef | null = null;
+  let bestDistance = 14;
+  for (let contourIndex = 0; contourIndex < detail.contours.length; contourIndex += 1) {
+    const contour = detail.contours.at(contourIndex);
+    if (!contour) {
+      continue;
+    }
+    for (let pointIndex = 0; pointIndex < contour.points.length; pointIndex += 1) {
+      const point = contour.points.at(pointIndex);
+      if (!point) {
+        continue;
+      }
+      const screen = fontToScreen(point);
+      const distance = Math.hypot(screen.x - localX, screen.y - localY);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = { contourIndex, pointIndex };
+      }
+    }
+  }
+  return best;
+}
+
+function knifeModeLabel(mode: KnifeMode): string {
+  return mode === "add" ? "Add nodes" : mode === "break" ? "Break contour" : "Slice contour";
+}
+
+function knifeModeHint(): string {
+  if (knifeMode === "add") {
+    return "Knife Add nodes: click a segment or drag a line across outlines. J cycles mode, Shift constrains, Shift-click a node duplicates it.";
+  }
+  if (knifeMode === "break") {
+    return "Knife Break contour: drag across a contour once or twice to open it. J cycles mode, Shift constrains horizontal or vertical.";
+  }
+  return "Knife Slice contour: drag across a closed contour exactly twice to split it into closed contours. Shorter result is selected.";
+}
+
+function setKnifeMode(mode: KnifeMode): void {
+  knifeMode = mode;
+  document.querySelectorAll<HTMLButtonElement>(".knife-mode-button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.mode === mode);
+  });
+  setHint(knifeModeHint());
+  draw();
+}
+
+function cycleKnifeMode(direction: number): void {
+  const modes: Array<KnifeMode> = Array.of("add", "break", "slice");
+  const index = modes.indexOf(knifeMode);
+  const next = modes.at((index + direction + modes.length) % modes.length) as KnifeMode;
+  setKnifeMode(next);
+}
+
+function snappedKnifePoint(event: PointerEvent, start?: FontPoint): FontPoint {
+  let position = screenToFont(event.clientX, event.clientY);
+  if (start && event.shiftKey) {
+    if (Math.abs(position.x - start.x) >= Math.abs(position.y - start.y)) {
+      position = { x: position.x, y: start.y };
+    } else {
+      position = { x: start.x, y: position.y };
+    }
+    return position;
+  }
+  const hit = pointAt(event.clientX, event.clientY);
+  if (hit && detail) {
+    const point = detail.contours.at(hit.contourIndex)?.points.at(hit.pointIndex);
+    if (point) {
+      return { x: point.x, y: point.y };
+    }
+  }
+  const segment = segmentAt(event.clientX, event.clientY);
+  return segment ? segment.point : position;
+}
+
+interface KnifeIntersection {
+  contourIndex: number;
+  point: FontPoint;
+}
+
+function knifeIntersections(start: FontPoint, end: FontPoint): Array<KnifeIntersection> {
+  const hits: Array<KnifeIntersection> = new Array<KnifeIntersection>();
+  if (!detail) {
+    return hits;
+  }
+  const cutX = end.x - start.x;
+  const cutY = end.y - start.y;
+  for (let contourIndex = 0; contourIndex < detail.contours.length; contourIndex += 1) {
+    const contour = detail.contours.at(contourIndex);
+    if (!contour || contour.points.length < 2) {
+      continue;
+    }
+    const segmentCount = contour.closed ? contour.points.length : contour.points.length - 1;
+    for (let segment = 0; segment < segmentCount; segment += 1) {
+      const a = contour.points.at(segment) as GlyphPoint;
+      const b = contour.points.at((segment + 1) % contour.points.length) as GlyphPoint;
+      const rx = b.x - a.x;
+      const ry = b.y - a.y;
+      const denominator = rx * cutY - ry * cutX;
+      if (Math.abs(denominator) < 0.000001) {
+        continue;
+      }
+      const qx = start.x - a.x;
+      const qy = start.y - a.y;
+      const t = (qx * cutY - qy * cutX) / denominator;
+      const u = (qx * ry - qy * rx) / denominator;
+      if (t < 0 || t > 1 || u < 0 || u > 1) {
+        continue;
+      }
+      const point = { x: Math.round(a.x + t * rx), y: Math.round(a.y + t * ry) };
+      if (!hits.some((hit) => hit.contourIndex === contourIndex
+        && Math.hypot(hit.point.x - point.x, hit.point.y - point.y) < 2)) {
+        hits.push({ contourIndex, point });
+      }
+    }
+  }
+  return hits;
+}
+
+interface SegmentHit {
+  contourIndex: number;
+  afterIndex: number;
+  point: FontPoint;
+}
+
+function segmentAt(clientX: number, clientY: number): SegmentHit | null {
+  if (!detail) {
+    return null;
+  }
+  const rect = canvas.getBoundingClientRect();
+  const localX = clientX - rect.left;
+  const localY = clientY - rect.top;
+  let best: SegmentHit | null = null;
+  let bestDistance = 16;
+  for (let contourIndex = 0; contourIndex < detail.contours.length; contourIndex += 1) {
+    const contour = detail.contours.at(contourIndex);
+    if (!contour || contour.points.length < 2) {
+      continue;
+    }
+    const segmentCount = contour.closed ? contour.points.length : contour.points.length - 1;
+    for (let afterIndex = 0; afterIndex < segmentCount; afterIndex += 1) {
+      const a = contour.points.at(afterIndex) as GlyphPoint;
+      const b = contour.points.at((afterIndex + 1) % contour.points.length) as GlyphPoint;
+      const screenA = fontToScreen(a);
+      const screenB = fontToScreen(b);
+      const dx = screenB.x - screenA.x;
+      const dy = screenB.y - screenA.y;
+      const lengthSquared = dx * dx + dy * dy;
+      const t = lengthSquared === 0
+        ? 0
+        : Math.max(0, Math.min(1, ((localX - screenA.x) * dx + (localY - screenA.y) * dy) / lengthSquared));
+      const projectedX = screenA.x + t * dx;
+      const projectedY = screenA.y + t * dy;
+      const distance = Math.hypot(localX - projectedX, localY - projectedY);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = {
+          contourIndex,
+          afterIndex,
+          point: {
+            x: Math.round(a.x + t * (b.x - a.x)),
+            y: Math.round(a.y + t * (b.y - a.y)),
+          },
+        };
+      }
+    }
+  }
+  return best;
+}
+
+function applyDetail(json: string, hint: string): GlyphDetail {
+  detail = JSON.parse(json) as GlyphDetail;
+  refreshGlyphs(searchInput.value);
+  updateSelectedInfo();
+  setHint(hint);
+  draw();
+  return detail;
+}
+
+function commitPen(): void {
+  const points = penPoints.filter((point, index) => {
+    const previous = penPoints.at(index - 1);
+    return index === 0 || !previous || previous.x !== point.x || previous.y !== point.y;
+  });
+  if (points.length < 3) {
+    setHint("Pen needs at least three points to close a contour.");
+    return;
+  }
+  try {
+    const json = add_contour(
+      selectedId,
+      JSON.stringify(points.map((point) => ({ x: point.x, y: point.y, kind: "Corner" }))),
+      true,
+    );
+    penPoints = new Array<FontPoint>();
+    penHover = null;
+    const updated = applyDetail(json, "Pen contour added. Edit points with V or draw another contour.");
+    selectedPoint = { contourIndex: updated.contours.length - 1, pointIndex: 0 };
+    updateSelectedInfo();
+    draw();
+  } catch (error) {
+    setHint("Pen failed: " + errorMessage(error));
+  }
+}
+
+function commitEllipse(): void {
+  if (!ellipseDrag) {
+    return;
+  }
+  const start = ellipseDrag.start;
+  const current = ellipseDrag.current;
+  ellipseDrag = null;
+  if (Math.abs(current.x - start.x) < 10 || Math.abs(current.y - start.y) < 10) {
+    setHint("Ellipse drag was too small.");
+    draw();
+    return;
+  }
+  try {
+    const json = add_ellipse(
+      selectedId,
+      Math.min(start.x, current.x),
+      Math.min(start.y, current.y),
+      Math.max(start.x, current.x),
+      Math.max(start.y, current.y),
+    );
+    const updated = applyDetail(json, "Ellipse contour added with smooth points and off-curve handles.");
+    selectedPoint = { contourIndex: updated.contours.length - 1, pointIndex: 0 };
+    updateSelectedInfo();
+    draw();
+  } catch (error) {
+    setHint("Ellipse failed: " + errorMessage(error));
+    draw();
+  }
+}
+
+function commitMove(
+  contourIndex: number,
+  pointIndex: number,
+  to: FontPoint,
+  from?: FontPoint,
+  record = true,
+): GlyphDetail | null {
+  if (!detail) {
+    return null;
+  }
+  const point = detail.contours.at(contourIndex)?.points.at(pointIndex);
+  if (!point) {
+    throw new Error("point does not exist");
+  }
+  const start = from ?? { x: point.x, y: point.y };
+  if (start.x === to.x && start.y === to.y) {
+    updateSelectedInfo();
+    draw();
+    return detail;
+  }
+  detail = JSON.parse(
+    move_point(selectedId, contourIndex, pointIndex, to.x, to.y),
+  ) as GlyphDetail;
+  selectedPoint = { contourIndex, pointIndex };
+  if (record) {
+    undoStack.push({ glyphId: selectedId, contourIndex, pointIndex, from: start, to });
+    redoStack.length = 0;
+  }
+  updateSelectedInfo();
+  draw();
+  return detail;
+}
+
+function applyMoveCommand(command: MoveCommand, target: FontPoint): GlyphDetail {
+  if (selectedId !== command.glyphId) {
+    selectGlyph(command.glyphId);
+  }
+  detail = JSON.parse(
+    move_point(command.glyphId, command.contourIndex, command.pointIndex, target.x, target.y),
+  ) as GlyphDetail;
+  selectedPoint = { contourIndex: command.contourIndex, pointIndex: command.pointIndex };
+  updateSelectedInfo();
+  draw();
+  return detail;
+}
+
+function undoMove(): GlyphDetail | null {
+  const command = undoStack.pop();
+  if (!command) {
+    setHint("Nothing to undo.");
+    return detail;
+  }
+  const updated = applyMoveCommand(command, command.from);
+  redoStack.push(command);
+  setHint("Undid point move.");
+  return updated;
+}
+
+function redoMove(): GlyphDetail | null {
+  const command = redoStack.pop();
+  if (!command) {
+    setHint("Nothing to redo.");
+    return detail;
+  }
+  const updated = applyMoveCommand(command, command.to);
+  undoStack.push(command);
+  setHint("Redid point move.");
+  return updated;
+}
+
+function nudgeSelected(dx: number, dy: number): void {
+  if (!detail || !selectedPoint) {
+    return;
+  }
+  const point = detail.contours.at(selectedPoint.contourIndex)
+    ?.points.at(selectedPoint.pointIndex);
+  if (!point) {
+    return;
+  }
+  commitMove(
+    selectedPoint.contourIndex,
+    selectedPoint.pointIndex,
+    { x: Math.round(point.x) + dx, y: Math.round(point.y) + dy },
+  );
+}
+
+createWorkflowBar();
+createToolbar();
+createBackdropControls();
+createEditorTabs();
+setTool("edit");
+syncBackdropControls();
+
+canvas.addEventListener("pointerdown", (event: PointerEvent) => {
+  canvas.setPointerCapture(event.pointerId);
+  if (activeTool === "hand" || event.button === 1) {
+    panDrag = { startX: event.clientX, startY: event.clientY, panX, panY };
+    canvas.style.cursor = "grabbing";
+    return;
+  }
+  if (event.button !== 0) {
+    return;
+  }
+  if (activeTool === "measure") {
+    measureStart = screenToFont(event.clientX, event.clientY);
+    measureEnd = measureStart;
+    draw();
+    return;
+  }
+  if (activeTool === "pen") {
+    const position = screenToFont(event.clientX, event.clientY);
+    const first = penPoints.at(0);
+    if (first && penPoints.length >= 3) {
+      const rect = canvas.getBoundingClientRect();
+      const screen = fontToScreen(first);
+      if (Math.hypot(screen.x - (event.clientX - rect.left), screen.y - (event.clientY - rect.top)) < 14) {
+        commitPen();
+        return;
+      }
+    }
+    penPoints.push(position);
+    penHover = position;
+    setHint("Pen point " + String(penPoints.length) + " at " + String(position.x) + ", " + String(position.y) + ". Enter closes.");
+    draw();
+    return;
+  }
+  if (activeTool === "ellipse") {
+    const position = screenToFont(event.clientX, event.clientY);
+    ellipseDrag = { start: position, current: position };
+    draw();
+    return;
+  }
+  if (activeTool === "knife") {
+    const hit = pointAt(event.clientX, event.clientY);
+    if (hit && event.shiftKey && detail) {
+      const point = detail.contours.at(hit.contourIndex)?.points.at(hit.pointIndex);
+      if (point) {
+        try {
+          applyDetail(
+            insert_point(selectedId, hit.contourIndex, hit.pointIndex, point.x, point.y),
+            "Knife duplicated node at " + String(point.x) + ", " + String(point.y) + ".",
+          );
+          selectedPoint = { contourIndex: hit.contourIndex, pointIndex: hit.pointIndex + 1 };
+          updateSelectedInfo();
+          draw();
+        } catch (error) {
+          setHint("Knife duplicate failed: " + errorMessage(error));
+        }
+        return;
+      }
+    }
+    const position = snappedKnifePoint(event);
+    knifeDrag = { start: position, current: position };
+    draw();
+    return;
+  }
+  if (activeTool === "scissors") {
+    const hit = pointAt(event.clientX, event.clientY);
+    try {
+      if (hit && event.shiftKey) {
+        selectedPoint = null;
+        applyDetail(
+          delete_point(selectedId, hit.contourIndex, hit.pointIndex),
+          "Scissors deleted the selected point.",
+        );
+      } else if (hit) {
+        selectedPoint = null;
+        applyDetail(
+          cut_contour(selectedId, hit.contourIndex, hit.pointIndex),
+          "Scissors cut the contour open at that point.",
+        );
+      } else {
+        const segment = segmentAt(event.clientX, event.clientY);
+        if (!segment) {
+          setHint("Scissors found no point or segment within reach.");
+          return;
+        }
+        detail = JSON.parse(
+          insert_point(selectedId, segment.contourIndex, segment.afterIndex, segment.point.x, segment.point.y),
+        ) as GlyphDetail;
+        selectedPoint = null;
+        applyDetail(
+          cut_contour(selectedId, segment.contourIndex, segment.afterIndex + 1),
+          "Scissors inserted a point and cut the contour open there.",
+        );
+      }
+    } catch (error) {
+      setHint("Scissors failed: " + errorMessage(error));
+    }
+    return;
+  }
+  if (activeTool === "text") {
+    textOrigin = screenToFont(event.clientX, event.clientY);
+    setHint("Text proof origin " + String(textOrigin.x) + ", " + String(textOrigin.y) + ". Type to proof spacing.");
+    draw();
+    return;
+  }
+  const hit = pointAt(event.clientX, event.clientY);
+  selectedPoint = hit;
+  if (hit && detail) {
+    const point = detail.contours.at(hit.contourIndex)?.points.at(hit.pointIndex);
+    if (point) {
+      dragPoint = { ...hit, from: { x: point.x, y: point.y }, moved: false };
+    }
+  } else if (backdrop && backdrop.visible && !backdrop.locked) {
+    backdropDrag = {
+      start: screenToFont(event.clientX, event.clientY),
+      offsetX: backdrop.offsetX,
+      offsetY: backdrop.offsetY,
+    };
+    setHint("Dragging backdrop alignment. Lock it when aligned to baseline and x-height.");
+  }
+  updateSelectedInfo();
+  draw();
+});
+
+canvas.addEventListener("pointermove", (event: PointerEvent) => {
+  if (panDrag) {
+    panX = panDrag.panX + event.clientX - panDrag.startX;
+    panY = panDrag.panY + event.clientY - panDrag.startY;
+    draw();
+    return;
+  }
+  if (activeTool === "measure" && measureStart && event.buttons > 0) {
+    measureEnd = screenToFont(event.clientX, event.clientY);
+    draw();
+    return;
+  }
+  if (activeTool === "pen" && penPoints.length > 0) {
+    penHover = screenToFont(event.clientX, event.clientY);
+    draw();
+    return;
+  }
+  if (activeTool === "knife" && knifeDrag) {
+    knifeDrag.current = snappedKnifePoint(event, knifeDrag.start);
+    const hits = knifeIntersections(knifeDrag.start, knifeDrag.current);
+    const contours = new Set(hits.map((hit) => hit.contourIndex));
+    if (contours.size > 1) {
+      setHint("Warning: knife line crosses " + String(contours.size) + " contours with "
+        + String(hits.length) + " crossings.");
+    } else {
+      setHint(knifeModeLabel(knifeMode) + ": " + String(hits.length) + " crossings. Release to cut.");
+    }
+    draw();
+    return;
+  }
+  if (activeTool === "ellipse" && ellipseDrag) {
+    const position = screenToFont(event.clientX, event.clientY);
+    if (event.shiftKey) {
+      const size = Math.max(
+        Math.abs(position.x - ellipseDrag.start.x),
+        Math.abs(position.y - ellipseDrag.start.y),
+      );
+      ellipseDrag.current = {
+        x: ellipseDrag.start.x + (position.x < ellipseDrag.start.x ? -size : size),
+        y: ellipseDrag.start.y + (position.y < ellipseDrag.start.y ? -size : size),
+      };
+    } else {
+      ellipseDrag.current = position;
+    }
+    draw();
+    return;
+  }
+  if (backdropDrag && backdrop) {
+    const position = screenToFont(event.clientX, event.clientY);
+    backdrop.offsetX = backdropDrag.offsetX + position.x - backdropDrag.start.x;
+    backdrop.offsetY = backdropDrag.offsetY + position.y - backdropDrag.start.y;
+    syncBackdropControls();
+    draw();
+    return;
+  }
+  if (dragPoint && detail) {
+    const position = screenToFont(event.clientX, event.clientY);
+    const point = detail.contours.at(dragPoint.contourIndex)
+      ?.points.at(dragPoint.pointIndex);
+    if (point) {
+      point.x = position.x;
+      point.y = position.y;
+      dragPoint.moved = position.x !== dragPoint.from.x || position.y !== dragPoint.from.y;
+      updateSelectedInfo();
+      draw();
+    }
+    return;
+  }
+  if (activeTool === "edit") {
+    const nextHover = pointAt(event.clientX, event.clientY);
+    const changed = (hoverPoint === null) !== (nextHover === null)
+      || hoverPoint?.contourIndex !== nextHover?.contourIndex
+      || hoverPoint?.pointIndex !== nextHover?.pointIndex;
+    hoverPoint = nextHover;
+    canvas.style.cursor = nextHover ? "pointer" : "default";
+    if (changed) {
+      draw();
+    }
+  }
+});
+
+canvas.addEventListener("pointerup", (event: PointerEvent) => {
+  if (panDrag) {
+    panDrag = null;
+    canvas.style.cursor = activeTool === "hand" ? "grab" : "default";
+    return;
+  }
+  if (activeTool === "measure" && measureStart) {
+    measureEnd = screenToFont(event.clientX, event.clientY);
+    draw();
+    return;
+  }
+  if (activeTool === "knife" && knifeDrag) {
+    const drag = knifeDrag;
+    knifeDrag = null;
+    const distance = Math.hypot(drag.current.x - drag.start.x, drag.current.y - drag.start.y);
+    try {
+      if (distance < 8) {
+        if (knifeMode === "slice") {
+          setHint("Slice contour needs a drag across a closed contour exactly twice.");
+          draw();
+          return;
+        }
+        const segment = segmentAt(event.clientX, event.clientY);
+        if (!segment) {
+          setHint("Knife found no segment within reach. Click closer to an outline segment.");
+          draw();
+          return;
+        }
+        if (knifeMode === "add") {
+          const updated = applyDetail(
+            insert_point(selectedId, segment.contourIndex, segment.afterIndex, segment.point.x, segment.point.y),
+            "Knife inserted a point at " + String(segment.point.x) + ", " + String(segment.point.y) + ".",
+          );
+          selectedPoint = {
+            contourIndex: segment.contourIndex,
+            pointIndex: Math.min(segment.afterIndex + 1, (updated.contours.at(segment.contourIndex)?.points.length ?? 1) - 1),
+          };
+        } else {
+          detail = JSON.parse(
+            insert_point(selectedId, segment.contourIndex, segment.afterIndex, segment.point.x, segment.point.y),
+          ) as GlyphDetail;
+          selectedPoint = null;
+          applyDetail(
+            cut_contour(selectedId, segment.contourIndex, segment.afterIndex + 1),
+            "Knife Break contour opened the contour at " + String(segment.point.x) + ", " + String(segment.point.y) + ".",
+          );
+        }
+        updateSelectedInfo();
+        draw();
+        return;
+      }
+      const result = JSON.parse(
+        slice_line(selectedId, drag.start.x, drag.start.y, drag.current.x, drag.current.y, knifeMode),
+      ) as { detail: GlyphDetail; selected_contour: number };
+      detail = result.detail;
+      refreshGlyphs(searchInput.value);
+      selectedPoint = { contourIndex: result.selected_contour, pointIndex: 0 };
+      updateSelectedInfo();
+      setHint("Knife " + knifeModeLabel(knifeMode) + " complete. Selected contour "
+        + String(result.selected_contour) + ".");
+      draw();
+    } catch (error) {
+      setHint("Knife " + knifeModeLabel(knifeMode) + " failed: " + errorMessage(error));
+      draw();
+    }
+    return;
+  }
+  if (activeTool === "ellipse" && ellipseDrag) {
+    commitEllipse();
+    return;
+  }
+  if (backdropDrag) {
+    backdropDrag = null;
+    syncBackdropControls();
+    draw();
+    return;
+  }
+  if (dragPoint && detail) {
+    const drag = dragPoint;
+    const point = detail.contours.at(drag.contourIndex)?.points.at(drag.pointIndex);
+    dragPoint = null;
+    if (point && drag.moved) {
+      commitMove(drag.contourIndex, drag.pointIndex, { x: point.x, y: point.y }, drag.from);
+    } else {
+      draw();
+    }
+  }
+});
+
+canvas.addEventListener("pointercancel", () => {
+  if (dragPoint && detail) {
+    const point = detail.contours.at(dragPoint.contourIndex)
+      ?.points.at(dragPoint.pointIndex);
+    if (point) {
+      point.x = dragPoint.from.x;
+      point.y = dragPoint.from.y;
+    }
+  }
+  dragPoint = null;
+  panDrag = null;
+  updateSelectedInfo();
+  draw();
+});
+
+canvas.addEventListener("dblclick", () => {
+  if (activeTool === "pen") {
+    commitPen();
+  }
+});
+
+canvas.addEventListener("wheel", (event: WheelEvent) => {
+  const currentTransform = transform;
+  if (!currentTransform) {
+    return;
+  }
+  event.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mouseX = event.clientX - rect.left;
+  const mouseY = event.clientY - rect.top;
+  const fontX = (mouseX - currentTransform.originX) / currentTransform.scale;
+  const fontY = (currentTransform.baselineY - mouseY) / currentTransform.scale;
+  const factor = Math.exp(-event.deltaY * 0.001);
+  const nextZoom = Math.min(8, Math.max(0.25, zoom * factor));
+  if (nextZoom === zoom) {
+    return;
+  }
+  const nextScale = currentTransform.scale * (nextZoom / zoom);
+  const desiredOriginX = mouseX - fontX * nextScale;
+  const desiredBaselineY = mouseY + fontY * nextScale;
+  const nextBaseOriginX = (currentTransform.width - currentTransform.contentWidth * nextScale) / 2
+    - currentTransform.contentLeft * nextScale;
+  panX = desiredOriginX - nextBaseOriginX;
+  panY = desiredBaselineY - currentTransform.height * 0.72;
+  zoom = nextZoom;
+  draw();
+}, { passive: false });
+
+window.addEventListener("keydown", (event: KeyboardEvent) => {
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  const typing = target !== null
+    && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"
+      || target.tagName === "SELECT" || target.isContentEditable);
+  if (typing) {
+    if (event.key === "Escape") {
+      target.blur();
+    }
+    return;
+  }
+  const lower = event.key.toLowerCase();
+  const modifier = event.metaKey || event.ctrlKey;
+  if (modifier && lower === "z") {
+    event.preventDefault();
+    if (event.shiftKey) {
+      redoMove();
+    } else {
+      undoMove();
+    }
+    return;
+  }
+  if (modifier && lower === "y") {
+    event.preventDefault();
+    redoMove();
+    return;
+  }
+  if (event.altKey && !modifier) {
+    const stages = Array.of(
+      "concept",
+      "digitize",
+      "extend",
+      "spacing",
+      "features",
+      "proof",
+      "export",
+    );
+    const stage = stages.at(Number(event.key) - 1);
+    if (stage) {
+      event.preventDefault();
+      setWorkflowStage(stage);
+      return;
+    }
+  }
+  if (modifier || event.altKey) {
+    return;
+  }
+  if (activeTool === "text") {
+    if (event.key === "Escape") {
+      setTool("edit");
+    } else if (event.key === "Backspace") {
+      event.preventDefault();
+      textProof = textProof.slice(0, -1);
+      setHint("Text proof: " + (textProof || "(empty)"));
+      draw();
+    } else if (event.key.length === 1) {
+      event.preventDefault();
+      textProof += event.key;
+      setHint("Text proof: " + textProof);
+      draw();
+    }
+    return;
+  }
+  if (event.code === "Space" && !event.repeat) {
+    event.preventDefault();
+    previousTool = activeTool;
+    setTool("hand");
+    return;
+  }
+  if (lower === "v" || lower === "a") {
+    setTool("edit");
+    return;
+  }
+  if (lower === "l") {
+    setTool("measure");
+    return;
+  }
+  if (lower === "h") {
+    setTool("hand");
+    return;
+  }
+  if (event.key === "0") {
+    fitView();
+    return;
+  }
+  if (event.key === "/") {
+    event.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+    return;
+  }
+  if (lower === "f") {
+    outlineOnly = !outlineOnly;
+    syncFillControls();
+    setHint(outlineOnly ? "Outline-only view. Press F to restore fill." : "Glyph fill shown.");
+    draw();
+    return;
+  }
+  if (lower === "b") {
+    if (event.shiftKey) {
+      backdropFileInput?.click();
+    } else if (backdrop) {
+      backdrop.visible = !backdrop.visible;
+      syncBackdropControls();
+      setHint(backdrop.visible ? "Backdrop shown." : "Backdrop hidden.");
+      draw();
+    } else {
+      setHint("No backdrop for this glyph. Shift+B uploads a sketch image.");
+    }
+    return;
+  }
+  if (activeTool === "pen" && event.key === "Enter") {
+    event.preventDefault();
+    commitPen();
+    return;
+  }
+  if (activeTool === "pen" && event.key === "Backspace") {
+    event.preventDefault();
+    penPoints.pop();
+    setHint("Pen point removed. " + String(penPoints.length) + " points remain.");
+    draw();
+    return;
+  }
+  if (lower === "p") {
+    setTool("pen");
+    return;
+  }
+  if (lower === "j") {
+    if (activeTool === "knife") {
+      cycleKnifeMode(event.shiftKey ? -1 : 1);
+    } else {
+      setTool("knife");
+      setKnifeMode(knifeMode);
+    }
+    return;
+  }
+  if (lower === "q") {
+    setTool("scissors");
+    return;
+  }
+  if (lower === "t") {
+    setTool("text");
+    return;
+  }
+  if (lower === "o") {
+    setTool("ellipse");
+    return;
+  }
+  if (event.key === "3") {
+    setHint("Rectangle is not in the toolbar yet. Pen P and Ellipse O create contours now.");
+    return;
+  }
+  if (event.key.startsWith("Arrow") && selectedPoint) {
+    event.preventDefault();
+    const step = event.shiftKey ? 10 : 1;
+    const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+    const dy = event.key === "ArrowDown" ? -step : event.key === "ArrowUp" ? step : 0;
+    nudgeSelected(dx, dy);
+    return;
+  }
+  if (event.key === "Escape") {
+    if (activeTool === "pen" && penPoints.length > 0) {
+      penPoints = new Array<FontPoint>();
+      penHover = null;
+      setHint("Pen contour cancelled.");
+    } else if (activeTool === "ellipse" && ellipseDrag) {
+      ellipseDrag = null;
+      setHint("Ellipse cancelled.");
+    } else if (dragPoint && detail) {
+      const point = detail.contours.at(dragPoint.contourIndex)
+        ?.points.at(dragPoint.pointIndex);
+      if (point) {
+        point.x = dragPoint.from.x;
+        point.y = dragPoint.from.y;
+      }
+      dragPoint = null;
+    } else if (measureStart) {
+      measureStart = null;
+      measureEnd = null;
+    } else {
+      selectedPoint = null;
+    }
+    updateSelectedInfo();
+    draw();
+  }
+});
+
+window.addEventListener("keyup", (event: KeyboardEvent) => {
+  if (event.code === "Space" && activeTool === "hand" && previousTool !== "hand") {
+    setTool(previousTool);
+  }
 });
 
 fileInput.addEventListener("change", () => {

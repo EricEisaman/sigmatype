@@ -260,3 +260,257 @@ dd {
   text-align: right;
   overflow-wrap: anywhere;
 }
+
+
+.editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 12px;
+}
+
+.tool-button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid #223041;
+  background: #111722;
+  color: #dbe4f0;
+  border-radius: 999px;
+  padding: 7px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tool-button:hover:not(:disabled),
+.tool-button.active {
+  border-color: #38bdf8;
+  color: #ffffff;
+  background: #123044;
+}
+
+.tool-button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.tool-button kbd {
+  color: #8b96a5;
+  font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.tool-hint {
+  flex: 1 1 240px;
+  color: #8b96a5;
+  font-size: 13px;
+}
+
+canvas {
+  touch-action: none;
+}
+
+
+.backdrop-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 0 0 12px;
+  color: #dbe4f0;
+  font-size: 13px;
+}
+
+.backdrop-control {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: #8b96a5;
+}
+
+.backdrop-control input[type="number"] {
+  width: 72px;
+}
+
+.backdrop-control input[type="range"] {
+  width: 96px;
+}
+
+
+.workflow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 12px;
+}
+
+.workflow-button {
+  border: 1px solid #223041;
+  background: #0f141d;
+  color: #aeb9c6;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.workflow-button:hover,
+.workflow-button.active {
+  border-color: #22d3ee;
+  color: #ffffff;
+  background: #0e2a3a;
+}
+
+
+.editor-tabs-wrap {
+  margin: 0 0 12px;
+  border: 1px solid #223041;
+  border-radius: 14px;
+  background: #0f141d;
+  overflow: hidden;
+}
+
+.editor-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 6px 0;
+  border-bottom: 1px solid #223041;
+}
+
+.editor-tab {
+  border: 1px solid transparent;
+  border-bottom: 0;
+  background: transparent;
+  color: #8b96a5;
+  border-radius: 10px 10px 0 0;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.editor-tab:hover,
+.editor-tab.active {
+  color: #ffffff;
+  background: #111722;
+  border-color: #223041;
+}
+
+.editor-tab-panel {
+  padding: 10px 12px 2px;
+}
+
+.editor-tab-panel.hidden {
+  display: none;
+}
+
+.editor-tab-panel .workflow-bar,
+.editor-tab-panel .editor-toolbar,
+.editor-tab-panel .backdrop-controls {
+  margin-bottom: 8px;
+}
+
+.view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding-bottom: 10px;
+}
+
+.view-controls.hidden {
+  display: none;
+}
+
+
+button,
+.tool-button,
+.workflow-button {
+  border-radius: 10px;
+  padding: 8px 16px;
+}
+
+button:hover:not(:disabled) {
+  border-color: #22d3ee;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.editor-tab {
+  padding: 9px 18px;
+  font-weight: 600;
+}
+
+.editor-tab.active {
+  color: #ffffff;
+  background: #13202f;
+  box-shadow: inset 0 -3px 0 #22d3ee;
+}
+
+#backdrop-clear {
+  color: #fca5a5;
+  border-color: #3f2a32;
+  background: transparent;
+}
+
+#backdrop-clear:hover:not(:disabled) {
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+input[type="range"] {
+  min-width: 150px;
+  height: 28px;
+  accent-color: #22d3ee;
+  cursor: pointer;
+}
+
+.slider-value {
+  min-width: 46px;
+  color: #dbe4f0;
+  font-variant-numeric: tabular-nums;
+}
+
+.backdrop-control:has(input[type="range"]),
+.backdrop-control:has(input[type="number"]) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+input[type="text"],
+input[type="search"],
+input[type="number"],
+input[type="file"] {
+  min-height: 38px;
+}
+
+
+.knife-modes {
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.knife-mode-button {
+  font-size: 12px;
+  padding: 6px 12px;
+}

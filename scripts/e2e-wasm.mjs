@@ -8,6 +8,7 @@ import {
   export_extension,
   glyph_detail,
   import_font,
+  move_point,
   initSync,
   normalize_tag,
   project_schema_version,
@@ -76,5 +77,19 @@ assertEqual(
   3,
   "glyph count after add",
 );
+
+const moved = JSON.parse(move_point(added.id, 0, 0, 123, 456));
+assertEqual(moved.contours.at(0).points.at(0).x, 123, "moved point x");
+assertEqual(moved.contours.at(0).points.at(0).y, 456, "moved point y");
+
+let moveError = "";
+try {
+  move_point(added.id, 999, 0, 0, 0);
+} catch (error) {
+  moveError = String(error);
+}
+if (!moveError.includes("contour 999 does not exist")) {
+  throw new Error("invalid move error missing: " + moveError);
+}
 
 console.log("e2e wasm ok: version " + version() + ", project " + String(project.length) + " bytes");
