@@ -425,6 +425,27 @@ canvas {
   display: none;
 }
 
+.export-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding-bottom: 10px;
+}
+
+.export-controls.hidden {
+  display: none;
+}
+
+.export-button {
+  width: auto;
+  margin-bottom: 0;
+}
+
+.export-status {
+  margin: 0;
+}
+
 
 button,
 .tool-button,

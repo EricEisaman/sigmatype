@@ -467,6 +467,21 @@ pub fn encode_current_font() -> Vec<u8> {
     with_font(|font| sigma_codec::encode_font(font).expect("encode current font"))
 }
 
+fn export_current_font_bytes(format_name: &str) -> Result<Vec<u8>, String> {
+    let format = match format_name.to_ascii_lowercase().as_str() {
+        "ttf" => ExportFormat::Ttf,
+        "otf" => ExportFormat::Otf,
+        "woff2" => ExportFormat::Woff2,
+        _ => return Err(format!("unsupported export format: {format_name}")),
+    };
+    with_font(|font| sigma_export::export_font(font, format))
+}
+
+#[wasm_bindgen]
+pub fn export_current_font(format_name: &str) -> Result<Vec<u8>, JsValue> {
+    export_current_font_bytes(format_name).map_err(|error| JsValue::from_str(&error))
+}
+
 #[wasm_bindgen]
 pub fn load_project(bytes: &[u8]) -> Result<String, JsValue> {
     let font =
@@ -498,5 +513,23 @@ mod tests {
         assert_eq!(default_glyph_count(), 2);
         assert_eq!(validation_issue_count(), 0);
         assert!(encode_default_font().starts_with(b"SIGT"));
+        let exported = export_current_font_bytes("ttf").expect("export current ttf");
+        assert!(exported.starts_with(&[0, 1, 0, 0]));
+        for tag in [
+            "OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "post",
+        ] {
+            assert!(
+                exported.windows(4).any(|window| window == tag.as_bytes()),
+                "missing exported table {tag}"
+            );
+        }
+        assert_eq!(
+            export_current_font_bytes("woff2").expect_err("woff2 unsupported"),
+            "WOFF2 export is not implemented yet"
+        );
+        assert_eq!(
+            export_current_font_bytes("svg").expect_err("svg unsupported"),
+            "unsupported export format: svg"
+        );
     }
 }

@@ -8,6 +8,7 @@ import {
   export_extension,
   glyph_detail,
   encode_current_font,
+  export_current_font,
   import_font,
   load_project,
   move_point,
@@ -121,4 +122,49 @@ assertEqual(
   "schema mismatch keeps current font",
 );
 
-console.log("e2e wasm ok: version " + version() + ", project " + String(project.length) + " bytes");
+const exported = export_current_font("ttf");
+assertEqual(exported.at(0), 0, "exported sfnt byte 0");
+assertEqual(exported.at(1), 1, "exported sfnt byte 1");
+assertEqual(exported.at(2), 0, "exported sfnt byte 2");
+assertEqual(exported.at(3), 0, "exported sfnt byte 3");
+const tableCount = exported.at(4) * 256 + exported.at(5);
+const tableTags = new Set();
+for (let index = 0; index < tableCount; index += 1) {
+  const offset = 12 + index * 16;
+  tableTags.add(new TextDecoder().decode(exported.slice(offset, offset + 4)));
+}
+for (const tag of Array.of("OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "post")) {
+  if (!tableTags.has(tag)) {
+    throw new Error("exported TTF missing table " + tag);
+  }
+}
+
+let woff2Error = "";
+try {
+  export_current_font("woff2");
+} catch (error) {
+  woff2Error = String(error);
+}
+if (!woff2Error.includes("WOFF2 export is not implemented yet")) {
+  throw new Error("woff2 export error missing: " + woff2Error);
+}
+
+let unknownFormatError = "";
+try {
+  export_current_font("svg");
+} catch (error) {
+  unknownFormatError = String(error);
+}
+if (!unknownFormatError.includes("unsupported export format: svg")) {
+  throw new Error("unknown export format error missing: " + unknownFormatError);
+}
+
+const reimported = JSON.parse(import_font(exported, 0));
+assertEqual(reimported.family, "Sigma Scholar", "reimported exported family");
+assertEqual(reimported.glyph_count, 3, "reimported exported glyph count");
+
+console.log(
+  "e2e wasm ok: version " + version()
+    + ", project " + String(project.length) + " bytes"
+    + ", exported ttf " + String(exported.length) + " bytes",
+);

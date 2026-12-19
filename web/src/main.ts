@@ -3,6 +3,7 @@ import init, {
   add_glyph,
   current_font_summary,
   encode_current_font,
+  export_current_font,
   glyph_detail,
   import_font,
   load_project,
@@ -1005,6 +1006,65 @@ function base64ToBytes(data: string): Uint8Array {
   return bytes;
 }
 
+function exportFilename(format: string): string {
+  const family = summary ? summary.family : "SigmaType";
+  const style = summary ? summary.style : "";
+  const raw = (family + " " + style).normalize("NFC").trim();
+  const base = raw
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/gu, "");
+  return (base || "SigmaType") + "." + format.toLowerCase();
+}
+
+function exportMimeType(format: string): string {
+  if (format === "otf") {
+    return "font/otf";
+  }
+  if (format === "woff2") {
+    return "font/woff2";
+  }
+  return "font/ttf";
+}
+
+function downloadCurrentTtf(): void {
+  try {
+    const bytes = export_current_font("ttf");
+    const filename = exportFilename("ttf");
+    const blob = new Blob(Array.of(new Uint8Array(bytes).buffer), { type: "font/ttf" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    const message = "Downloaded " + filename + " (" + String(bytes.length) + " bytes).";
+    setText("export-status", message);
+    setHint(message);
+  } catch (error) {
+    const message = "Export failed: " + errorMessage(error);
+    setText("export-status", message);
+    setHint(message);
+  }
+}
+
+function createExportControls(panel: HTMLDivElement): void {
+  panel.className = "editor-tab-panel export-controls";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "export-ttf";
+  button.className = "action-button export-button";
+  button.textContent = "Download TTF";
+  button.title = "Compile and download the current font as a validated TrueType font";
+  button.addEventListener("click", downloadCurrentTtf);
+  const status = document.createElement("p");
+  status.id = "export-status";
+  status.className = "note export-status";
+  status.textContent = "Validated TrueType export. OTF and WOFF2 are not implemented yet.";
+  panel.append(button, status);
+}
+
 function stringParam(params: Record<string, unknown>, key: string): string {
   const value = params[key];
   if (typeof value !== "string") {
@@ -1081,6 +1141,17 @@ async function agentCall(
   }
   if (method === "encode_project_base64") {
     return bytesToBase64(encode_current_font());
+  }
+  if (method === "export_font_base64") {
+    const format = typeof params.format === "string" ? params.format.toLowerCase() : "ttf";
+    const bytes = export_current_font(format);
+    return {
+      format,
+      filename: exportFilename(format),
+      mime_type: exportMimeType(format),
+      byte_length: bytes.length,
+      data: bytesToBase64(bytes),
+    };
   }
   if (method === "list_projects") {
     const records = await listProjectRecords();
@@ -1301,6 +1372,7 @@ function createEditorTabs(): void {
     { id: "tools", label: "Tools" },
     { id: "backdrop", label: "Backdrop" },
     { id: "workflow", label: "Workflow" },
+    { id: "export", label: "Export" },
     { id: "view", label: "View" },
   );
   for (const spec of specs) {
@@ -1326,10 +1398,12 @@ function createEditorTabs(): void {
   const toolbar = document.querySelector(".editor-toolbar");
   const backdropControls = document.querySelector(".backdrop-controls");
   const workflowPanel = panelById.get("workflow");
+  const exportPanel = panelById.get("export");
   const toolsPanel = panelById.get("tools");
   const backdropPanel = panelById.get("backdrop");
   const viewPanel = panelById.get("view");
   if (workflow && workflowPanel) workflowPanel.append(workflow);
+  if (exportPanel) createExportControls(exportPanel);
   if (toolbar && toolsPanel) toolsPanel.append(toolbar);
   if (backdropControls && backdropPanel) backdropPanel.append(backdropControls);
   if (backdropPanel) createFillControls(backdropPanel);
@@ -1378,8 +1452,8 @@ function setWorkflowStage(stage: string): void {
     setEditorTab("workflow");
     setHint("Proof: real text in sizes and languages, print checks, browser rendering, and interpolation checks are planned.");
   } else if (stage === "export") {
-    setEditorTab("workflow");
-    setHint("Export and QA: TrueType export, validation, mastering checks, and OTF, TTF, WOFF2 output are planned. No fake export is exposed.");
+    setEditorTab("export");
+    setHint("Export QA: download a validated TTF from the Export tab. OTF and WOFF2 are not implemented yet.");
   }
 }
 

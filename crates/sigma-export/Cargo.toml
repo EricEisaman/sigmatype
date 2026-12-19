@@ -9,3 +9,4 @@ description = "TTF, OTF, and WOFF2 compilation and font import."
 [dependencies]
 sigma-geom.workspace = true
 sigma-model.workspace = true
+ttf-parser.workspace = true
