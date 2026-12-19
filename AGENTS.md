@@ -10,5 +10,6 @@
 - Use codespaces-memory when builds are killed, lag, or disk fills.
 - Use codespaces-environment when tools or forwarded ports break.
 - Use codespaces-checkpoint only when the maintainer asks to commit or push.
+- Use scripts/dev.sh, scripts/e2e.sh, and scripts/verify.sh instead of ad hoc chains.
 - No fakes, fallbacks, or placeholder success. Show real API values or a real error.
 - Fix only the reported issue. Do not guess struct fields; grep definitions first.
