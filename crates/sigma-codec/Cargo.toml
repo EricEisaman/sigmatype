@@ -1,0 +1,12 @@
+[package]
+name = "sigma-codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Project serialization, versioning, and migration."
+
+[dependencies]
+sigma-model.workspace = true
+serde.workspace = true
+postcard.workspace = true

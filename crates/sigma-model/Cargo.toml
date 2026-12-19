@@ -1,0 +1,11 @@
+[package]
+name = "sigma-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Font, glyph, contour, anchor, kerning, tags, commands, and undo."
+
+[dependencies]
+sigma-geom.workspace = true
+serde.workspace = true

@@ -1,0 +1,5 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<title>SigmaType</title></head><body><div id="app"><header><div class="brand"><span class="mark">Σ</span><div><h1>SigmaType</h1><p>Browser font editor</p></div></div><span class="status" id="wasm-status">Loading WASM</span></header><main><aside><section><h2>Font</h2><dl><div><dt>Family</dt><dd id="font-family">Loading</dd></div><div><dt>Style</dt><dd id="font-style">Loading</dd></div><div><dt>Units per em</dt><dd id="units-per-em">Loading</dd></div></dl></section><section><h2>Glyphs</h2><button class="glyph-button" type="button" data-glyph=".notdef"><span>.notdef</span><small>Glyph 0</small></button><button class="glyph-button active" type="button" data-glyph="Sigma"><span>Sigma</span><small>U+03A3</small></button></section><p class="note" id="wasm-note">Loading sigma-wasm.</p></aside><section class="stage"><canvas id="editor-canvas"></canvas></section></main></div><script type="module" src="/src/main.ts"></script></body></html>

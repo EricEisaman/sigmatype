@@ -1,0 +1,17 @@
+[package]
+name = "sigma-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "JavaScript API and WASM memory handoff."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sigma-codec.workspace = true
+sigma-export.workspace = true
+sigma-model.workspace = true
+sigma-search.workspace = true
+wasm-bindgen.workspace = true

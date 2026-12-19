@@ -1,0 +1,15 @@
+# SigmaType Glossary
+
+- Glyph: one named character shape with unicodes, advance, and contours.
+- .notdef: glyph 0, shown for missing characters. Always first.
+- Cmap: map from Unicode codepoint to glyph id.
+- Units per em: design grid size, stored on Metrics. Default 1000.
+- Advance: horizontal distance the pen moves after a glyph.
+- Contour: ordered outline points, open or closed.
+- Winding: signed direction of a contour control polygon.
+- Envelope: project byte wrapper with SIGT magic, schema, length, CRC, payload.
+- Schema version: project format version inside the envelope. Current value 1.
+- Tag: normalized lowercase search label, for example greek or math-symbols.
+- Export format: TTF, OTF, or WOFF2 output target.
+- Shell: TypeScript UI and canvas around the WASM core.
+- wasm-pkg: generated wasm-bindgen output consumed by the shell.

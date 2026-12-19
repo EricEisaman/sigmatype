@@ -1,0 +1,17 @@
+{
+  "name": "sigmatype-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "build:wasm": ". $HOME/.cargo/env && wasm-pack build ../crates/sigma-wasm --target web --out-dir $PWD/src/wasm-pkg --out-name sigma_wasm"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

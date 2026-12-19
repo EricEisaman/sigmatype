@@ -1,0 +1,11 @@
+[package]
+name = "sigma-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "TTF, OTF, and WOFF2 compilation and font import."
+
+[dependencies]
+sigma-geom.workspace = true
+sigma-model.workspace = true

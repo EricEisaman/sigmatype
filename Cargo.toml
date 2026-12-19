@@ -1,0 +1,31 @@
+[workspace]
+members = [
+    "crates/sigma-geom",
+    "crates/sigma-model",
+    "crates/sigma-codec",
+    "crates/sigma-export",
+    "crates/sigma-search",
+    "crates/sigma-wasm",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/EricEisaman/sigmatype"
+
+[workspace.dependencies]
+sigma-geom = { path = "crates/sigma-geom" }
+sigma-model = { path = "crates/sigma-model" }
+sigma-codec = { path = "crates/sigma-codec" }
+sigma-export = { path = "crates/sigma-export" }
+sigma-search = { path = "crates/sigma-search" }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["alloc"] }
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
