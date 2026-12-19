@@ -15,6 +15,8 @@ import init, {
   move_point,
   slice_line,
   project_schema_version,
+  validation_issue_count,
+  validation_issues,
   reset_font,
   search_glyphs,
   version,
@@ -204,6 +206,14 @@ function plural(count: number, singular: string, pluralForm: string): string {
   return count === 1 ? singular : pluralForm;
 }
 
+function refreshValidation(): void {
+  const count = validation_issue_count();
+  setText(
+    "validation-count",
+    String(count) + " " + plural(count, "issue", "issues"),
+  );
+}
+
 function updateSelectedInfo(): void {
   if (!detail) {
     setText("selected-glyph-info", "No glyph selected");
@@ -236,6 +246,7 @@ function refreshSummary(summaryJson?: string): FontSummary {
   setText("font-style", summary.style);
   setText("units-per-em", String(summary.units_per_em));
   setText("glyph-count", String(summary.glyph_count));
+  refreshValidation();
   setText("mapped-count", String(summary.mapped_codepoints));
   setText("font-source", summary.source_format);
   const warnings = byId<HTMLUListElement>("import-warnings");
@@ -1087,6 +1098,12 @@ async function agentCall(
 ): Promise<unknown> {
   if (method === "get_font_summary") {
     return refreshSummary();
+  }
+  if (method === "get_validation") {
+    return {
+      issue_count: validation_issue_count(),
+      issues: JSON.parse(validation_issues()),
+    };
   }
   if (method === "search_glyphs") {
     const query = typeof params.query === "string" ? params.query : "";
@@ -1983,6 +2000,7 @@ function segmentAt(clientX: number, clientY: number): SegmentHit | null {
 function applyDetail(json: string, hint: string): GlyphDetail {
   detail = JSON.parse(json) as GlyphDetail;
   refreshGlyphs(searchInput.value);
+  refreshValidation();
   updateSelectedInfo();
   setHint(hint);
   draw();

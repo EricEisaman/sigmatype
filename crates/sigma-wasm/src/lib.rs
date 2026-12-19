@@ -236,8 +236,13 @@ pub fn default_glyph_count() -> u32 {
 
 #[wasm_bindgen]
 pub fn validation_issue_count() -> u32 {
-    let count = sigma_export::validate_font(&default_font()).len();
+    let count = with_font(|font| sigma_export::validate_font(font).len());
     u32::try_from(count).expect("issue count exceeds u32")
+}
+
+#[wasm_bindgen]
+pub fn validation_issues() -> String {
+    with_font(|font| to_json(&sigma_export::validate_font(font)))
 }
 
 #[wasm_bindgen]
@@ -531,5 +536,19 @@ mod tests {
             export_current_font_bytes("svg").expect_err("svg unsupported"),
             "unsupported export format: svg"
         );
+        let mut edited = default_font();
+        edited
+            .glyphs
+            .get_mut(1)
+            .expect("sigma glyph")
+            .contours
+            .first_mut()
+            .expect("sigma contour")
+            .closed = false;
+        CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(edited));
+        assert_eq!(validation_issue_count(), 1);
+        assert!(validation_issues().contains("open contour"));
+        CURRENT_FONT.with(|cell| *cell.borrow_mut() = None);
+        assert_eq!(validation_issue_count(), 0);
     }
 }

@@ -2,11 +2,14 @@ import { readFile } from "node:fs/promises";
 import {
   add_glyph,
   current_font_summary,
+  cut_contour,
   default_font_family,
   default_glyph_count,
   encode_default_font,
   export_extension,
+  delete_point,
   glyph_detail,
+  insert_point,
   encode_current_font,
   export_current_font,
   import_font,
@@ -17,6 +20,7 @@ import {
   project_schema_version,
   search_glyphs,
   validation_issue_count,
+  validation_issues,
   version,
 } from "../web/src/wasm-pkg/sigma_wasm.js";
 
@@ -84,6 +88,16 @@ assertEqual(
 const moved = JSON.parse(move_point(added.id, 0, 0, 123, 456));
 assertEqual(moved.contours.at(0).points.at(0).x, 123, "moved point x");
 assertEqual(moved.contours.at(0).points.at(0).y, 456, "moved point y");
+
+const pointCountBeforeInsert = moved.contours.at(0).points.length;
+const inserted = JSON.parse(insert_point(added.id, 0, 0, 140, 470));
+assertEqual(inserted.contours.at(0).points.length, pointCountBeforeInsert + 1, "inserted point count");
+assertEqual(inserted.contours.at(0).points.at(1).x, 140, "inserted point x");
+assertEqual(inserted.contours.at(0).points.at(1).y, 470, "inserted point y");
+const deleted = JSON.parse(delete_point(added.id, 0, 1));
+assertEqual(deleted.contours.at(0).points.length, pointCountBeforeInsert, "deleted point count");
+assertEqual(validation_issue_count(), 0, "validation after point edits");
+assertEqual(JSON.parse(validation_issues()).length, 0, "validation issue list after point edits");
 
 let moveError = "";
 try {
@@ -162,9 +176,18 @@ if (!unknownFormatError.includes("unsupported export format: svg")) {
 const reimported = JSON.parse(import_font(exported, 0));
 assertEqual(reimported.family, "Sigma Scholar", "reimported exported family");
 assertEqual(reimported.glyph_count, 3, "reimported exported glyph count");
+assertEqual(validation_issue_count(), 0, "validation after reimport");
+JSON.parse(cut_contour(added.id, 0, 0));
+assertEqual(validation_issue_count(), 1, "validation after cut contour");
+const cutIssues = JSON.parse(validation_issues());
+assertEqual(cutIssues.length, 1, "cut validation issue count");
+if (!cutIssues.at(0).includes("open contour")) {
+  throw new Error("cut validation issue missing: " + cutIssues.at(0));
+}
 
 console.log(
   "e2e wasm ok: version " + version()
     + ", project " + String(project.length) + " bytes"
-    + ", exported ttf " + String(exported.length) + " bytes",
+    + ", exported ttf " + String(exported.length) + " bytes"
+    + ", validation issues after cut " + String(validation_issue_count()),
 );
