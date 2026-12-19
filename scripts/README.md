@@ -1,6 +1,6 @@
 # SigmaType Scripts
 
-Run from the repo root in GitHub Codespaces. Human entry points are ./dev,
+Run from the repo root in GitHub Codespaces. Human entry points are ./dev, ./verify,
 ./smoke, ./e2e, ./user-e2e, ./issues, and ./summary. Scripts are sequential
 and memory-aware: Cargo defaults to 2 build jobs unless CARGO_BUILD_JOBS
 is set.
@@ -20,7 +20,9 @@ is set.
 | scripts/build-agent-assets.mjs | Copy stable agent WASM assets and manifest into web/dist/agent during web build |
 | scripts/mcp-smoke.mjs | Spawn mcp/server.mjs against local agent assets and call font tools over stdio |
 | scripts/user-e2e.sh | Print the user-assisted local dev server browser checklist |
-| scripts/verify.sh | Format, test, clippy, WASM build, web build, git status |
+| scripts/verify.sh | Format check, test, clippy, WASM build, web build, git status |
+| scripts/install-hooks.sh | Install repo pre-push hook by setting core.hooksPath to .githooks |
+| .githooks/pre-push | Block push on dirty tracked tree, then run ./verify and ./e2e |
 | scripts/build-wasm.sh | Build sigma-wasm into web/src/wasm-pkg |
 | scripts/memory.sh | RAM, disk, generated sizes, top processes, listening ports |
 | scripts/check-live.sh | Curl the GitHub Pages URL and assert SigmaType shell markers |
@@ -30,12 +32,13 @@ is set.
 Typical human flow from the repo root:
 
     ./dev
+    ./verify
     ./e2e
 
 ./dev starts the Vite dev server on port 5173. At the start of a work
 session, run ./smoke when code or scripts changed, inspect the forwarded
 page through user-assisted local e2e, and suggest improvements before
-implementation. ./e2e runs automated pre-deploy checks and exits.
+implementation. ./verify runs format check, tests, Clippy, WASM build, and web build. ./e2e runs automated pre-deploy checks and exits. Run bash scripts/install-hooks.sh once per clone; the pre-push hook blocks dirty tracked changes and reruns ./verify plus ./e2e before any push.
 ./user-e2e prints the human browser checklist and report format.
 
 Forward port 5173 for dev or 4173 for preview in the Codespaces Ports tab.

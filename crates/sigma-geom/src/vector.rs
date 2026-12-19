@@ -28,7 +28,11 @@ pub struct Segment {
 }
 
 fn lerp(a: Point, b: Point, t: f64) -> Point {
-    Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, PointKind::OffCurve)
+    Point::new(
+        a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t,
+        PointKind::OffCurve,
+    )
 }
 
 /// Extract line/quad/cubic segments. Quad segments are elevated to cubic
@@ -42,7 +46,9 @@ pub fn segments(contour: &Contour) -> Vec<Segment> {
     let Some(start) = points.iter().position(|point| point.is_on_curve()) else {
         return result;
     };
-    let order: Vec<usize> = (0..points.len()).map(|i| (start + i) % points.len()).collect();
+    let order: Vec<usize> = (0..points.len())
+        .map(|i| (start + i) % points.len())
+        .collect();
     let mut cursor = 0usize;
     while cursor < order.len() {
         let start_index = order[cursor];
@@ -62,13 +68,26 @@ pub fn segments(contour: &Contour) -> Vec<Segment> {
         };
         let p3 = points[end_index];
         let (kind, p1, p2, off_indices) = match offs.len() {
-            0 => (SegmentKind::Line, lerp(p0, p3, 1.0 / 3.0), lerp(p0, p3, 2.0 / 3.0), [None, None]),
+            0 => (
+                SegmentKind::Line,
+                lerp(p0, p3, 1.0 / 3.0),
+                lerp(p0, p3, 2.0 / 3.0),
+                [None, None],
+            ),
             1 => {
                 let q = points[offs[0]];
                 (
                     SegmentKind::Quad,
-                    Point::new(p0.x + 2.0 / 3.0 * (q.x - p0.x), p0.y + 2.0 / 3.0 * (q.y - p0.y), PointKind::OffCurve),
-                    Point::new(p3.x + 2.0 / 3.0 * (q.x - p3.x), p3.y + 2.0 / 3.0 * (q.y - p3.y), PointKind::OffCurve),
+                    Point::new(
+                        p0.x + 2.0 / 3.0 * (q.x - p0.x),
+                        p0.y + 2.0 / 3.0 * (q.y - p0.y),
+                        PointKind::OffCurve,
+                    ),
+                    Point::new(
+                        p3.x + 2.0 / 3.0 * (q.x - p3.x),
+                        p3.y + 2.0 / 3.0 * (q.y - p3.y),
+                        PointKind::OffCurve,
+                    ),
                     [Some(offs[0]), None],
                 )
             }
@@ -79,7 +98,16 @@ pub fn segments(contour: &Contour) -> Vec<Segment> {
                 [Some(offs[0]), Some(offs[1])],
             ),
         };
-        result.push(Segment { start_index, end_index, off_indices, kind, p0, p1, p2, p3 });
+        result.push(Segment {
+            start_index,
+            end_index,
+            off_indices,
+            kind,
+            p0,
+            p1,
+            p2,
+            p3,
+        });
         if next >= order.len() {
             break;
         }
@@ -244,7 +272,7 @@ pub fn add_extrema(contour: &mut Contour) -> usize {
         }
         let wraps = segment.end_index == segs[0].start_index && contour.closed;
         if segment.kind == SegmentKind::Line {
-            if wraps == false {
+            if !wraps {
                 rebuilt.push(segment.p3);
             }
             continue;
@@ -265,7 +293,7 @@ pub fn add_extrema(contour: &mut Contour) -> usize {
         for (index, (piece, _, _)) in pieces.iter().enumerate() {
             rebuilt.push(piece.p1);
             rebuilt.push(piece.p2);
-            if index < last || wraps == false {
+            if index < last || !wraps {
                 rebuilt.push(piece.p3);
             }
         }
@@ -349,7 +377,7 @@ pub fn diagnostics(contours: &[Contour]) -> GlyphDiagnostics {
         }
         for index in 0..count {
             let point = points[index];
-            if point.is_on_curve() == false {
+            if !point.is_on_curve() {
                 continue;
             }
             let prev = points[(index + count - 1) % count];
@@ -363,9 +391,17 @@ pub fn diagnostics(contours: &[Contour]) -> GlyphDiagnostics {
             if in_len < 1e-9 || out_len < 1e-9 {
                 continue;
             }
-            if prev.is_on_curve() == false && next.is_on_curve() == false {
-                let ratio = if in_len > out_len { in_len / out_len } else { out_len / in_len };
-                handle_ratios.push(HandleRatio { contour_index, point_index: index, ratio });
+            if !prev.is_on_curve() && !next.is_on_curve() {
+                let ratio = if in_len > out_len {
+                    in_len / out_len
+                } else {
+                    out_len / in_len
+                };
+                handle_ratios.push(HandleRatio {
+                    contour_index,
+                    point_index: index,
+                    ratio,
+                });
             }
             if point.kind == PointKind::Smooth || point.kind == PointKind::Tangent {
                 let cos = ((in_x * out_x + in_y * out_y) / (in_len * out_len)).clamp(-1.0, 1.0);
@@ -380,7 +416,10 @@ pub fn diagnostics(contours: &[Contour]) -> GlyphDiagnostics {
             }
         }
     }
-    let max_handle_ratio = handle_ratios.iter().map(|item| item.ratio).fold(1.0f64, f64::max);
+    let max_handle_ratio = handle_ratios
+        .iter()
+        .map(|item| item.ratio)
+        .fold(1.0f64, f64::max);
     GlyphDiagnostics {
         extrema_count,
         inflection_count,
@@ -395,7 +434,12 @@ pub type PointRef = (usize, usize);
 
 fn selected_points(contours: &[Contour], refs: &[PointRef]) -> Vec<Point> {
     refs.iter()
-        .filter_map(|(c, p)| contours.get(*c).and_then(|contour| contour.points.get(*p)).copied())
+        .filter_map(|(c, p)| {
+            contours
+                .get(*c)
+                .and_then(|contour| contour.points.get(*p))
+                .copied()
+        })
         .collect()
 }
 
@@ -417,7 +461,10 @@ pub fn selection_bounds(contours: &[Contour], refs: &[PointRef]) -> Option<(f64,
 /// Matrix [a, b, c, d, e, f]: x' = a*x + c*y + e, y' = b*x + d*y + f.
 pub fn transform_points(contours: &mut [Contour], refs: &[PointRef], matrix: [f64; 6]) {
     for (c, p) in refs {
-        if let Some(point) = contours.get_mut(*c).and_then(|contour| contour.points.get_mut(*p)) {
+        if let Some(point) = contours
+            .get_mut(*c)
+            .and_then(|contour| contour.points.get_mut(*p))
+        {
             let x = matrix[0] * point.x + matrix[2] * point.y + matrix[4];
             let y = matrix[1] * point.x + matrix[3] * point.y + matrix[5];
             point.x = x;
@@ -452,7 +499,10 @@ pub fn align_points(contours: &mut [Contour], refs: &[PointRef], mode: AlignMode
         return;
     };
     for (c, p) in refs {
-        if let Some(point) = contours.get_mut(*c).and_then(|contour| contour.points.get_mut(*p)) {
+        if let Some(point) = contours
+            .get_mut(*c)
+            .and_then(|contour| contour.points.get_mut(*p))
+        {
             match mode {
                 AlignMode::Left => point.x = min_x,
                 AlignMode::CenterX => point.x = (min_x + max_x) / 2.0,
@@ -473,13 +523,21 @@ pub fn distribute_points(contours: &mut [Contour], refs: &[PointRef], horizontal
     sorted.sort_by(|a, b| {
         let pa = contours[a.0].points[a.1];
         let pb = contours[b.0].points[b.1];
-        let (va, vb) = if horizontal { (pa.x, pb.x) } else { (pa.y, pb.y) };
+        let (va, vb) = if horizontal {
+            (pa.x, pb.x)
+        } else {
+            (pa.y, pb.y)
+        };
         va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
     });
     let first = contours[sorted[0].0].points[sorted[0].1];
     let last_ref = sorted[sorted.len() - 1];
     let last = contours[last_ref.0].points[last_ref.1];
-    let (start, end) = if horizontal { (first.x, last.x) } else { (first.y, last.y) };
+    let (start, end) = if horizontal {
+        (first.x, last.x)
+    } else {
+        (first.y, last.y)
+    };
     let step = (end - start) / (sorted.len() - 1) as f64;
     for (index, (c, p)) in sorted.iter().enumerate() {
         let value = start + step * index as f64;
@@ -498,7 +556,7 @@ pub fn reverse_contour(contour: &mut Contour) {
 }
 
 pub fn rotate_start(contour: &mut Contour, point_index: usize) -> bool {
-    if point_index >= contour.points.len() || contour.points[point_index].is_on_curve() == false {
+    if point_index >= contour.points.len() || !contour.points[point_index].is_on_curve() {
         return false;
     }
     contour.points.rotate_left(point_index);
@@ -510,7 +568,7 @@ pub fn rotate_start(contour: &mut Contour, point_index: usize) -> bool {
 /// the incoming direction, keeping its length.
 pub fn set_point_kind(contour: &mut Contour, point_index: usize, kind: PointKind) -> bool {
     let count = contour.points.len();
-    if point_index >= count || contour.points[point_index].is_on_curve() == false {
+    if point_index >= count || !contour.points[point_index].is_on_curve() {
         return false;
     }
     contour.points[point_index].kind = kind;
@@ -527,7 +585,7 @@ pub fn set_point_kind(contour: &mut Contour, point_index: usize, kind: PointKind
         let in_y = point.y - prev.y;
         let in_len = (in_x * in_x + in_y * in_y).sqrt();
         let out_len = ((next.x - point.x).powi(2) + (next.y - point.y).powi(2)).sqrt();
-        if in_len > 1e-9 && next.is_on_curve() == false {
+        if in_len > 1e-9 && !next.is_on_curve() {
             contour.points[next_index].x = point.x + in_x / in_len * out_len;
             contour.points[next_index].y = point.y + in_y / in_len * out_len;
         }
@@ -540,12 +598,12 @@ pub fn set_point_kind(contour: &mut Contour, point_index: usize, kind: PointKind
         return true;
     }
     let (ux, uy) = (dir_x / dir_len, dir_y / dir_len);
-    if prev.is_on_curve() == false {
+    if !prev.is_on_curve() {
         let len = ((point.x - prev.x).powi(2) + (point.y - prev.y).powi(2)).sqrt();
         contour.points[prev_index].x = point.x - ux * len;
         contour.points[prev_index].y = point.y - uy * len;
     }
-    if next.is_on_curve() == false {
+    if !next.is_on_curve() {
         let len = ((next.x - point.x).powi(2) + (next.y - point.y).powi(2)).sqrt();
         contour.points[next_index].x = point.x + ux * len;
         contour.points[next_index].y = point.y + uy * len;
@@ -564,12 +622,12 @@ pub fn apply_tension(contours: &mut [Contour], factor: f64) {
                 contour.points[index].x = segment.p0.x + (handle.x - segment.p0.x) * factor;
                 contour.points[index].y = segment.p0.y + (handle.y - segment.p0.y) * factor;
             }
-            if segment.kind == SegmentKind::Cubic {
-                if let Some(index) = segment.off_indices[1] {
-                    let handle = contour.points[index];
-                    contour.points[index].x = segment.p3.x + (handle.x - segment.p3.x) * factor;
-                    contour.points[index].y = segment.p3.y + (handle.y - segment.p3.y) * factor;
-                }
+            if segment.kind == SegmentKind::Cubic
+                && let Some(index) = segment.off_indices[1]
+            {
+                let handle = contour.points[index];
+                contour.points[index].x = segment.p3.x + (handle.x - segment.p3.x) * factor;
+                contour.points[index].y = segment.p3.y + (handle.y - segment.p3.y) * factor;
             }
         }
     }
@@ -674,7 +732,10 @@ mod tests {
     }
 
     fn total_area(contours: &[Contour]) -> f64 {
-        contours.iter().map(|c| c.control_polygon_signed_area().abs()).sum()
+        contours
+            .iter()
+            .map(|c| c.control_polygon_signed_area().abs())
+            .sum()
     }
 
     #[test]
@@ -687,7 +748,12 @@ mod tests {
         let mut edited = arch();
         let added = add_extrema(&mut edited);
         assert_eq!(added, 1);
-        let top = edited.points.iter().filter(|p| p.is_on_curve()).map(|p| p.y).fold(0.0f64, f64::max);
+        let top = edited
+            .points
+            .iter()
+            .filter(|p| p.is_on_curve())
+            .map(|p| p.y)
+            .fold(0.0f64, f64::max);
         assert!((top - 225.0).abs() < 1.0);
     }
 
@@ -779,17 +845,4 @@ mod tests {
         assert!(diag.comb.len() > 8);
         assert!(diag.max_handle_ratio >= 1.0);
     }
-}
-
-pub fn transform_points6(
-    contours: &mut Vec<Contour>,
-    refs: &Vec<PointRef>,
-    a: f64,
-    b: f64,
-    c: f64,
-    d: f64,
-    e: f64,
-    f: f64,
-) {
-    transform_points(contours, refs, [a, b, c, d, e, f]);
 }

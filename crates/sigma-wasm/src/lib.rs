@@ -2,7 +2,11 @@
 
 use serde::Serialize;
 use sigma_export::ExportFormat;
-use sigma_geom::vector::{add_extrema, align_points, apply_tension, boolean, diagnostics, distribute_points, flip_points, reverse_contour, rotate_start, selection_bounds, set_point_kind, transform_points6, AlignMode, BooleanOp, PointRef};
+use sigma_geom::vector::{
+    AlignMode, BooleanOp, PointRef, add_extrema, align_points, apply_tension, boolean, diagnostics,
+    distribute_points, flip_points, reverse_contour, rotate_start, selection_bounds,
+    set_point_kind, transform_points,
+};
 use sigma_geom::{Contour, Point, PointKind};
 use sigma_model::{Font, Glyph, GlyphId};
 use std::cell::RefCell;
@@ -573,7 +577,7 @@ fn parse_refs(params: &serde_json::Value, glyph: &Glyph) -> Vec<PointRef> {
     if let Some(items) = params.get("points").and_then(|v| v.as_array()) {
         for item in items {
             if let Some(pair) = item.as_array() {
-                let c = pair.get(0).and_then(|v| v.as_u64());
+                let c = pair.first().and_then(|v| v.as_u64());
                 let p = pair.get(1).and_then(|v| v.as_u64());
                 if let (Some(c), Some(p)) = (c, p) {
                     refs.push((c as usize, p as usize));
@@ -616,8 +620,8 @@ fn param_str(params: &serde_json::Value, key: &str) -> String {
 
 #[wasm_bindgen]
 pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue> {
-    let params: serde_json::Value = serde_json::from_str(params_json)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let params: serde_json::Value =
+        serde_json::from_str(params_json).map_err(|error| JsValue::from_str(&error.to_string()))?;
     let mut font = CURRENT_FONT
         .with(|cell| cell.borrow().clone())
         .unwrap_or_else(default_font);
@@ -641,7 +645,7 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
                 .contours
                 .get_mut(contour_index)
                 .ok_or_else(|| JsValue::from_str("contour out of range"))?;
-            if rotate_start(contour, point_index) == false {
+            if !rotate_start(contour, point_index) {
                 return Err(JsValue::from_str("start point must be on-curve"));
             }
         }
@@ -671,7 +675,7 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
         "move" => {
             let dx = param_f64(&params, "dx", 0.0);
             let dy = param_f64(&params, "dy", 0.0);
-            transform_points6(&mut glyph.contours, &refs, 1.0, 0.0, 0.0, 1.0, dx, dy);
+            transform_points(&mut glyph.contours, &refs, [1.0, 0.0, 0.0, 1.0, dx, dy]);
         }
         "scale" => {
             let sx = param_f64(&params, "sx", 1.0);
@@ -680,15 +684,10 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
                 .ok_or_else(|| JsValue::from_str("empty selection"))?;
             let cx = param_f64(&params, "cx", (bounds.0 + bounds.2) / 2.0);
             let cy = param_f64(&params, "cy", (bounds.1 + bounds.3) / 2.0);
-            transform_points6(
+            transform_points(
                 &mut glyph.contours,
                 &refs,
-                sx,
-                0.0,
-                0.0,
-                sy,
-                cx * (1.0 - sx),
-                cy * (1.0 - sy),
+                [sx, 0.0, 0.0, sy, cx * (1.0 - sx), cy * (1.0 - sy)],
             );
         }
         "rotate" => {
@@ -700,15 +699,17 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
             let cy = param_f64(&params, "cy", (bounds.1 + bounds.3) / 2.0);
             let cos = radians.cos();
             let sin = radians.sin();
-            transform_points6(
+            transform_points(
                 &mut glyph.contours,
                 &refs,
-                cos,
-                sin,
-                -sin,
-                cos,
-                cx - cos * cx + sin * cy,
-                cy - sin * cx - cos * cy,
+                [
+                    cos,
+                    sin,
+                    -sin,
+                    cos,
+                    cx - cos * cx + sin * cy,
+                    cy - sin * cx - cos * cy,
+                ],
             );
         }
         "skew" => {
@@ -718,15 +719,10 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
                 .ok_or_else(|| JsValue::from_str("empty selection"))?;
             let cx = param_f64(&params, "cx", (bounds.0 + bounds.2) / 2.0);
             let cy = param_f64(&params, "cy", (bounds.1 + bounds.3) / 2.0);
-            transform_points6(
+            transform_points(
                 &mut glyph.contours,
                 &refs,
-                1.0,
-                y_tan,
-                x_tan,
-                1.0,
-                -x_tan * cy,
-                -y_tan * cx,
+                [1.0, y_tan, x_tan, 1.0, -x_tan * cy, -y_tan * cx],
             );
         }
         "set_kind" => {
@@ -741,7 +737,7 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
                 .contours
                 .get_mut(contour_index)
                 .ok_or_else(|| JsValue::from_str("contour out of range"))?;
-            if set_point_kind(contour, point_index, kind) == false {
+            if !set_point_kind(contour, point_index, kind) {
                 return Err(JsValue::from_str("point must be on-curve"));
             }
         }
@@ -775,10 +771,8 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
                 .get(b_index)
                 .ok_or_else(|| JsValue::from_str("contour_b out of range"))?
                 .clone();
-            let mut subject = Vec::new();
-            subject.push(subject_contour);
-            let mut clip = Vec::new();
-            clip.push(clip_contour);
+            let subject = vec![subject_contour];
+            let clip = vec![clip_contour];
             let result = boolean(&subject, &clip, boolean_op);
             if result.is_empty() {
                 return Err(JsValue::from_str("boolean produced no contours"));
@@ -793,8 +787,7 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
         }
         _ => return Err(JsValue::from_str("unknown vector op")),
     }
-    let detail = glyph_detail_value(&font, id)
-        .map_err(|error| JsValue::from_str(&error))?;
+    let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
     CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
     Ok(to_json(&detail))
 }

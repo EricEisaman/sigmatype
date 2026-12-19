@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+. "$(dirname "$0")/../scripts/lib.sh"
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  echo "pre-push blocked: commit or stash tracked changes so verification matches the pushed commit" >&2
+  exit 1
+fi
+bash scripts/verify.sh
+./e2e
