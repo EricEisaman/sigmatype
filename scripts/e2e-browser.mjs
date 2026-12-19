@@ -64,6 +64,194 @@ try {
     return window.SigmaTypeAgent.call("get_validation");
   });
   assertEqual(validation.issue_count, 0, "agent validation issue count");
+  const clickTab = async (label) => {
+    await page.evaluate((tabLabel) => {
+      const tab = Array.from(document.querySelectorAll(".editor-tab"))
+        .find((button) => button.textContent === tabLabel);
+      if (!tab) {
+        throw new Error(tabLabel + " tab missing");
+      }
+      tab.click();
+    }, label);
+  };
+  const clickVectorButton = async (label) => {
+    await page.evaluate((buttonLabel) => {
+      const panel = document.querySelector(".vector-controls");
+      if (!panel) {
+        throw new Error("Vector panel missing");
+      }
+      const button = Array.from(panel.querySelectorAll("button"))
+        .find((candidate) => candidate.textContent === buttonLabel);
+      if (!button) {
+        throw new Error("Vector button missing: " + buttonLabel);
+      }
+      button.click();
+    }, label);
+  };
+  const setVectorField = async (className, value) => {
+    await page.evaluate((field) => {
+      const input = document.querySelector("." + field.className);
+      if (!input) {
+        throw new Error("Vector field missing: " + field.className);
+      }
+      input.value = field.value;
+    }, { className, value });
+  };
+  const assertHintIncludes = async (needle, label) => {
+    const hint = await text(page, "#tool-hint");
+    if (!hint.includes(needle)) {
+      throw new Error(label + " hint missing " + needle + ": " + hint);
+    }
+  };
+  const dragCanvas = async (x1, y1, x2, y2) => {
+    await page.locator("#editor-canvas").scrollIntoViewIfNeeded();
+    const box = await page.locator("#editor-canvas").boundingBox();
+    if (!box) {
+      throw new Error("editor canvas missing bounding box");
+    }
+    await page.mouse.move(box.x + box.width * x1, box.y + box.height * y1);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * x2, box.y + box.height * y2, { steps: 12 });
+    await page.mouse.up();
+  };
+  const assertVectorSelection = async (label) => {
+    const info = await text(page, ".vector-selection-info");
+    if (info.startsWith("0 selected")) {
+      throw new Error(label + " marquee selected no points: " + info);
+    }
+    return info;
+  };
+
+  await dragCanvas(0.04, 0.04, 0.96, 0.96);
+  await assertVectorSelection("sample Sigma");
+  await clickTab("Vector");
+  const vectorBox = await page.locator(".vector-controls").boundingBox();
+  if (!vectorBox || vectorBox.height <= 0) {
+    throw new Error("Vector panel not visible");
+  }
+  await clickVectorButton("Toggle comb G");
+  const diagnostics = await text(page, ".vector-diagnostics");
+  if (!diagnostics.includes("extrema")
+    || !diagnostics.includes("inflections")
+    || !diagnostics.includes("tangent breaks")
+    || !diagnostics.includes("max handle ratio")) {
+    throw new Error("Vector diagnostics incomplete: " + diagnostics);
+  }
+  await setVectorField("vector-dx", "5");
+  await setVectorField("vector-dy", "0");
+  await clickVectorButton("Move");
+  await assertHintIncludes("Selection moved by numeric offset", "vector numeric move");
+  await page.keyboard.press("ArrowRight");
+  await assertHintIncludes("Nudge", "vector keyboard nudge");
+  await page.keyboard.press("Shift+ArrowRight");
+  await assertHintIncludes("Power Nudge", "vector power nudge");
+  await page.keyboard.press("Alt+ArrowRight");
+  await assertHintIncludes("Lever nudge complete", "vector lever nudge");
+  await page.keyboard.press("g");
+  await assertHintIncludes("Curvature comb off", "vector comb off");
+  await page.keyboard.press("g");
+  await assertHintIncludes("Curvature comb on", "vector comb on");
+
+  await page.keyboard.press("o");
+  await dragCanvas(0.35, 0.30, 0.68, 0.72);
+  await assertHintIncludes("Ellipse contour added", "vector boolean setup ellipse");
+  await page.keyboard.press("v");
+  await clickTab("Vector");
+  await setVectorField("vector-bool-a", "0");
+  await setVectorField("vector-bool-b", "1");
+  await clickVectorButton("Union");
+  await assertHintIncludes("Boolean Union complete", "vector boolean union");
+
+  await dragCanvas(0.04, 0.04, 0.96, 0.96);
+  await assertVectorSelection("boolean result");
+  await clickTab("Vector");
+  await clickVectorButton("Left");
+  await assertHintIncludes("Selection aligned Left", "vector align");
+  await clickVectorButton("Horizontal");
+  await assertHintIncludes("Points distributed horizontally", "vector distribute");
+  await clickVectorButton("Flip H");
+  await clickVectorButton("Flip H");
+  await assertHintIncludes("Selection flipped horizontally", "vector flip horizontal");
+  await clickVectorButton("Flip V");
+  await clickVectorButton("Flip V");
+  await assertHintIncludes("Selection flipped vertically", "vector flip vertical");
+  await setVectorField("vector-sx", "1");
+  await setVectorField("vector-sy", "1");
+  await clickVectorButton("Scale");
+  await assertHintIncludes("Selection scaled", "vector scale");
+  await setVectorField("vector-rotate", "0");
+  await clickVectorButton("Rotate");
+  await assertHintIncludes("Selection rotated", "vector rotate");
+  await setVectorField("vector-skew-x", "0");
+  await setVectorField("vector-skew-y", "0");
+  await clickVectorButton("Skew");
+  await assertHintIncludes("Selection skewed", "vector skew");
+  await clickVectorButton("Tangent");
+  await assertHintIncludes("Point kind set to Tangent", "vector point kind");
+  await setVectorField("vector-tension", "1.1");
+  await clickVectorButton("Apply tension");
+  await assertHintIncludes("Handle tension scaled", "vector tension");
+  await clickVectorButton("Add extrema");
+  await assertHintIncludes("xtrema", "vector add extrema");
+  await clickVectorButton("Reverse");
+  await assertHintIncludes("Contour direction reversed", "vector reverse");
+  const clearedInfo = await text(page, ".vector-selection-info");
+  if (!clearedInfo.startsWith("0 selected")) {
+    throw new Error("vector reverse did not clear selection: " + clearedInfo);
+  }
+  await clickVectorButton("Set start");
+  await assertHintIncludes("Start point set", "vector set start");
+
+  await page.setInputFiles(
+    "#font-file",
+    process.cwd() + "/crates/sigma-codec/tests/fixtures/cff-test.otf",
+  );
+  await page.waitForFunction(() => {
+    const status = document.getElementById("import-status");
+    return status !== null && status.textContent.includes("Sigma CFF Test");
+  }, null, { timeout: 30000 });
+  assertEqual(await text(page, "#font-family"), "Sigma CFF Test", "imported font family");
+  await page.fill("#glyph-search", "U+03A3");
+  await page.waitForFunction(() => {
+    return Array.from(document.querySelectorAll(".glyph-button"))
+      .some((button) => button.textContent.includes("Sigma")
+        && button.textContent.includes("U+03A3"));
+  }, null, { timeout: 30000 });
+  await page.evaluate(() => {
+    const button = Array.from(document.querySelectorAll(".glyph-button"))
+      .find((candidate) => candidate.textContent.includes("Sigma")
+        && candidate.textContent.includes("U+03A3"));
+    if (!button) {
+      throw new Error("imported Sigma glyph button missing");
+    }
+    button.click();
+  });
+  const importedSelected = await text(page, "#selected-glyph-info");
+  if (!importedSelected.includes("Sigma") || !importedSelected.includes("U+03A3")) {
+    throw new Error("imported selected glyph missing Sigma: " + importedSelected);
+  }
+  await page.keyboard.press("v");
+  await dragCanvas(0.04, 0.04, 0.96, 0.96);
+  await assertVectorSelection("imported Sigma");
+  await clickTab("Vector");
+  const importedDiagnostics = await text(page, ".vector-diagnostics");
+  if (!importedDiagnostics.includes("extrema")
+    || !importedDiagnostics.includes("tangent breaks")) {
+    throw new Error("imported Vector diagnostics incomplete: " + importedDiagnostics);
+  }
+  await setVectorField("vector-dx", "2");
+  await setVectorField("vector-dy", "2");
+  await clickVectorButton("Move");
+  await assertHintIncludes("Selection moved by numeric offset", "imported vector move");
+  await clickVectorButton("Add extrema");
+  await assertHintIncludes("xtrema", "imported vector add extrema");
+  await page.click("#reset-font");
+  assertEqual(await text(page, "#font-family"), "Sigma Scholar", "reset font family");
+  assertEqual(await text(page, "#glyph-count"), "2", "reset glyph count");
+  const resetSelected = await text(page, "#selected-glyph-info");
+  if (!resetSelected.includes("Sigma") || !resetSelected.includes("U+03A3")) {
+    throw new Error("reset selected glyph missing Sigma: " + resetSelected);
+  }
   const workerProof = await page.evaluate(async () => {
     const exported = await window.SigmaTypeAgent.call("export_font_base64", {
       format: "ttf",

@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use sigma_export::ExportFormat;
+use sigma_geom::vector::{add_extrema, align_points, apply_tension, boolean, diagnostics, distribute_points, flip_points, reverse_contour, rotate_start, selection_bounds, set_point_kind, transform_points6, AlignMode, BooleanOp, PointRef};
 use sigma_geom::{Contour, Point, PointKind};
 use sigma_model::{Font, Glyph, GlyphId};
 use std::cell::RefCell;
@@ -553,4 +554,247 @@ mod tests {
         CURRENT_FONT.with(|cell| *cell.borrow_mut() = None);
         assert_eq!(validation_issue_count(), 0);
     }
+}
+
+#[wasm_bindgen]
+pub fn glyph_diagnostics(id: u32) -> Result<String, JsValue> {
+    let font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    let glyph = font
+        .glyphs
+        .get(id as usize)
+        .ok_or_else(|| JsValue::from_str("glyph id out of range"))?;
+    Ok(to_json(&diagnostics(&glyph.contours)))
+}
+
+fn parse_refs(params: &serde_json::Value, glyph: &Glyph) -> Vec<PointRef> {
+    let mut refs = Vec::new();
+    if let Some(items) = params.get("points").and_then(|v| v.as_array()) {
+        for item in items {
+            if let Some(pair) = item.as_array() {
+                let c = pair.get(0).and_then(|v| v.as_u64());
+                let p = pair.get(1).and_then(|v| v.as_u64());
+                if let (Some(c), Some(p)) = (c, p) {
+                    refs.push((c as usize, p as usize));
+                }
+            }
+        }
+    }
+    if refs.is_empty() {
+        for (c, contour) in glyph.contours.iter().enumerate() {
+            for p in 0..contour.points.len() {
+                refs.push((c, p));
+            }
+        }
+    }
+    refs
+}
+
+fn param_f64(params: &serde_json::Value, key: &str, fallback: f64) -> f64 {
+    params
+        .get(key)
+        .and_then(|value| value.as_f64())
+        .unwrap_or(fallback)
+}
+
+fn param_usize(params: &serde_json::Value, key: &str, fallback: usize) -> usize {
+    params
+        .get(key)
+        .and_then(|value| value.as_u64())
+        .map(|value| value as usize)
+        .unwrap_or(fallback)
+}
+
+fn param_str(params: &serde_json::Value, key: &str) -> String {
+    params
+        .get(key)
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+#[wasm_bindgen]
+pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue> {
+    let params: serde_json::Value = serde_json::from_str(params_json)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    let glyph = font
+        .glyphs
+        .get_mut(id as usize)
+        .ok_or_else(|| JsValue::from_str("glyph id out of range"))?;
+    let refs = parse_refs(&params, glyph);
+    let contour_index = param_usize(&params, "contour", 0);
+    match op {
+        "reverse" => {
+            let contour = glyph
+                .contours
+                .get_mut(contour_index)
+                .ok_or_else(|| JsValue::from_str("contour out of range"))?;
+            reverse_contour(contour);
+        }
+        "set_start" => {
+            let point_index = param_usize(&params, "point", 0);
+            let contour = glyph
+                .contours
+                .get_mut(contour_index)
+                .ok_or_else(|| JsValue::from_str("contour out of range"))?;
+            if rotate_start(contour, point_index) == false {
+                return Err(JsValue::from_str("start point must be on-curve"));
+            }
+        }
+        "add_extrema" => {
+            for contour in glyph.contours.iter_mut() {
+                add_extrema(contour);
+            }
+        }
+        "flip_horizontal" => flip_points(&mut glyph.contours, &refs, true),
+        "flip_vertical" => flip_points(&mut glyph.contours, &refs, false),
+        "align" => {
+            let mode = match param_str(&params, "mode").as_str() {
+                "left" => AlignMode::Left,
+                "center_x" => AlignMode::CenterX,
+                "right" => AlignMode::Right,
+                "bottom" => AlignMode::Bottom,
+                "center_y" => AlignMode::CenterY,
+                "top" => AlignMode::Top,
+                _ => return Err(JsValue::from_str("unknown align mode")),
+            };
+            align_points(&mut glyph.contours, &refs, mode);
+        }
+        "distribute" => {
+            let horizontal = param_str(&params, "axis") != "vertical";
+            distribute_points(&mut glyph.contours, &refs, horizontal);
+        }
+        "move" => {
+            let dx = param_f64(&params, "dx", 0.0);
+            let dy = param_f64(&params, "dy", 0.0);
+            transform_points6(&mut glyph.contours, &refs, 1.0, 0.0, 0.0, 1.0, dx, dy);
+        }
+        "scale" => {
+            let sx = param_f64(&params, "sx", 1.0);
+            let sy = param_f64(&params, "sy", 1.0);
+            let bounds = selection_bounds(&glyph.contours, &refs)
+                .ok_or_else(|| JsValue::from_str("empty selection"))?;
+            let cx = param_f64(&params, "cx", (bounds.0 + bounds.2) / 2.0);
+            let cy = param_f64(&params, "cy", (bounds.1 + bounds.3) / 2.0);
+            transform_points6(
+                &mut glyph.contours,
+                &refs,
+                sx,
+                0.0,
+                0.0,
+                sy,
+                cx * (1.0 - sx),
+                cy * (1.0 - sy),
+            );
+        }
+        "rotate" => {
+            let degrees = param_f64(&params, "degrees", 0.0);
+            let radians = degrees.to_radians();
+            let bounds = selection_bounds(&glyph.contours, &refs)
+                .ok_or_else(|| JsValue::from_str("empty selection"))?;
+            let cx = param_f64(&params, "cx", (bounds.0 + bounds.2) / 2.0);
+            let cy = param_f64(&params, "cy", (bounds.1 + bounds.3) / 2.0);
+            let cos = radians.cos();
+            let sin = radians.sin();
+            transform_points6(
+                &mut glyph.contours,
+                &refs,
+                cos,
+                sin,
+                -sin,
+                cos,
+                cx - cos * cx + sin * cy,
+                cy - sin * cx - cos * cy,
+            );
+        }
+        "skew" => {
+            let x_tan = param_f64(&params, "x_degrees", 0.0).to_radians().tan();
+            let y_tan = param_f64(&params, "y_degrees", 0.0).to_radians().tan();
+            let bounds = selection_bounds(&glyph.contours, &refs)
+                .ok_or_else(|| JsValue::from_str("empty selection"))?;
+            let cx = param_f64(&params, "cx", (bounds.0 + bounds.2) / 2.0);
+            let cy = param_f64(&params, "cy", (bounds.1 + bounds.3) / 2.0);
+            transform_points6(
+                &mut glyph.contours,
+                &refs,
+                1.0,
+                y_tan,
+                x_tan,
+                1.0,
+                -x_tan * cy,
+                -y_tan * cx,
+            );
+        }
+        "set_kind" => {
+            let point_index = param_usize(&params, "point", 0);
+            let kind = match param_str(&params, "kind").as_str() {
+                "corner" => PointKind::Corner,
+                "smooth" => PointKind::Smooth,
+                "tangent" => PointKind::Tangent,
+                _ => return Err(JsValue::from_str("unknown point kind")),
+            };
+            let contour = glyph
+                .contours
+                .get_mut(contour_index)
+                .ok_or_else(|| JsValue::from_str("contour out of range"))?;
+            if set_point_kind(contour, point_index, kind) == false {
+                return Err(JsValue::from_str("point must be on-curve"));
+            }
+        }
+        "tension" => {
+            let factor = param_f64(&params, "factor", 1.0);
+            if factor <= 0.0 {
+                return Err(JsValue::from_str("tension factor must be positive"));
+            }
+            apply_tension(&mut glyph.contours, factor);
+        }
+        "boolean" => {
+            let a_index = param_usize(&params, "contour_a", 0);
+            let b_index = param_usize(&params, "contour_b", 1);
+            if a_index == b_index {
+                return Err(JsValue::from_str("boolean needs two contours"));
+            }
+            let boolean_op = match param_str(&params, "boolean_op").as_str() {
+                "union" => BooleanOp::Union,
+                "subtract" => BooleanOp::Subtract,
+                "intersect" => BooleanOp::Intersect,
+                "divide" => BooleanOp::Divide,
+                _ => return Err(JsValue::from_str("unknown boolean op")),
+            };
+            let subject_contour = glyph
+                .contours
+                .get(a_index)
+                .ok_or_else(|| JsValue::from_str("contour_a out of range"))?
+                .clone();
+            let clip_contour = glyph
+                .contours
+                .get(b_index)
+                .ok_or_else(|| JsValue::from_str("contour_b out of range"))?
+                .clone();
+            let mut subject = Vec::new();
+            subject.push(subject_contour);
+            let mut clip = Vec::new();
+            clip.push(clip_contour);
+            let result = boolean(&subject, &clip, boolean_op);
+            if result.is_empty() {
+                return Err(JsValue::from_str("boolean produced no contours"));
+            }
+            let insert_at = a_index.min(b_index);
+            let remove_first = a_index.max(b_index);
+            glyph.contours.remove(remove_first);
+            glyph.contours.remove(insert_at);
+            for (offset, contour) in result.into_iter().enumerate() {
+                glyph.contours.insert(insert_at + offset, contour);
+            }
+        }
+        _ => return Err(JsValue::from_str("unknown vector op")),
+    }
+    let detail = glyph_detail_value(&font, id)
+        .map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
 }

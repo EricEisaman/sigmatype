@@ -2,10 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod vector;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PointKind {
     Corner,
     Smooth,
+    Tangent,
     OffCurve,
 }
 

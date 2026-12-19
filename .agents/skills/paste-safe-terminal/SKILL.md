@@ -53,3 +53,19 @@ One paste-ready command block lands exactly as written, per INTENT.md.
 - Separate terminal success from browser success. A passing command is not a visual PASS; request screenshot, console text, or explicit PASS and FAIL notes.
 - Recovery order: stop feature work, inspect exact corrupted lines, repair only corrupted tokens, rerun the smallest failing check, then record the new pattern in this skill.
 - If the same paste pattern fails twice, stop pasting that shape. Use a committed script, a smaller replacement, or character-code construction.
+
+## Markup leak into code blocks
+
+- Never let tool-call or markup lines enter a code block.
+- Leaked closing parameter, invoke, or function-call
+  tag lines inside a block paste as shell and fail with
+  repeated syntax error near unexpected token newline.
+- Three identical newline syntax errors after a clean
+  looking command means leaked markup, not bad shell.
+- Never end a message with the code block. Put a short
+  prose line after the block so any leaked trailing
+  markup lands outside the copyable block.
+- Before sending, re-read the block. Every line inside
+  the fences must be shell the maintainer should run.
+- If a leak is reported, stop, name it, resend the one
+  clean command, and confirm with a manual echo test.

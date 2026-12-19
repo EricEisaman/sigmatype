@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import {
+  add_ellipse,
   add_glyph,
   current_font_summary,
   cut_contour,
@@ -9,6 +10,7 @@ import {
   export_extension,
   delete_point,
   glyph_detail,
+  glyph_diagnostics,
   insert_point,
   encode_current_font,
   export_current_font,
@@ -22,6 +24,7 @@ import {
   search_glyphs,
   validation_issue_count,
   validation_issues,
+  vector_op,
   version,
 } from "../web/src/wasm-pkg/sigma_wasm.js";
 
@@ -67,6 +70,94 @@ if (sigmaDetail.contour_count < 1) {
   throw new Error("sigma detail missing contours");
 }
 
+const vectorPoints = Array.of(Array.of(0, 0), Array.of(0, 1), Array.of(0, 2));
+function runVector(id, op, params) {
+  params.points = vectorPoints;
+  return JSON.parse(vector_op(id, op, JSON.stringify(params)));
+}
+function totalPoints(detail) {
+  return detail.contours.reduce((sum, contour) => sum + contour.points.length, 0);
+}
+
+const sigmaDiag = JSON.parse(glyph_diagnostics(1));
+if (typeof sigmaDiag.extrema_count !== "number") {
+  throw new Error("sigma diagnostics missing extrema_count");
+}
+if (typeof sigmaDiag.inflection_count !== "number") {
+  throw new Error("sigma diagnostics missing inflection_count");
+}
+if (!Array.isArray(sigmaDiag.comb) || !Array.isArray(sigmaDiag.tangent_breaks)) {
+  throw new Error("sigma diagnostics missing comb or tangent_breaks");
+}
+const sigmaFirst = sigmaDetail.contours.at(0).points.at(0);
+const sigmaMoved = runVector(1, "move", { dx: 5, dy: -3 });
+assertEqual(sigmaMoved.contours.at(0).points.at(0).x, sigmaFirst.x + 5, "vector move x");
+assertEqual(sigmaMoved.contours.at(0).points.at(0).y, sigmaFirst.y - 3, "vector move y");
+const sigmaScaled = runVector(1, "scale", { sx: 1, sy: 1, cx: 0, cy: 0 });
+assertEqual(sigmaScaled.contour_count, sigmaDetail.contour_count, "vector scale contours");
+const sigmaRotated = runVector(1, "rotate", { degrees: 0 });
+assertEqual(sigmaRotated.contour_count, sigmaDetail.contour_count, "vector rotate contours");
+const sigmaSkewed = runVector(1, "skew", { x_degrees: 0, y_degrees: 0 });
+assertEqual(sigmaSkewed.contour_count, sigmaDetail.contour_count, "vector skew contours");
+const sigmaAligned = runVector(1, "align", { mode: "left" });
+const alignedX = sigmaAligned.contours.at(0).points.at(0).x;
+assertEqual(sigmaAligned.contours.at(0).points.at(1).x, alignedX, "vector align point 1");
+assertEqual(sigmaAligned.contours.at(0).points.at(2).x, alignedX, "vector align point 2");
+const sigmaDistributed = runVector(1, "distribute", { axis: "vertical" });
+assertEqual(
+  sigmaDistributed.contour_count,
+  sigmaDetail.contour_count,
+  "vector distribute contours",
+);
+const flipBeforeX = sigmaDistributed.contours.at(0).points.at(0).x;
+runVector(1, "flip_horizontal", {});
+const sigmaFlipped = runVector(1, "flip_horizontal", {});
+if (Math.abs(sigmaFlipped.contours.at(0).points.at(0).x - flipBeforeX) > 0.001) {
+  throw new Error("vector flip twice did not restore x");
+}
+runVector(1, "flip_vertical", {});
+runVector(1, "flip_vertical", {});
+const sigmaTension = runVector(1, "tension", { factor: 1.1 });
+assertEqual(sigmaTension.contour_count, sigmaDetail.contour_count, "vector tension contours");
+const sigmaKind = runVector(1, "set_kind", { contour: 0, point: 0, kind: "tangent" });
+assertEqual(sigmaKind.contours.at(0).points.at(0).kind, "Tangent", "vector set kind");
+const contourPointCount = sigmaKind.contours.at(0).points.length;
+const sigmaReversed = runVector(1, "reverse", { contour: 0 });
+assertEqual(
+  sigmaReversed.contours.at(0).points.length,
+  contourPointCount,
+  "vector reverse point count",
+);
+const sigmaStart = runVector(1, "set_start", { contour: 0, point: 1 });
+assertEqual(
+  sigmaStart.contours.at(0).points.length,
+  contourPointCount,
+  "vector set start point count",
+);
+const pointsBeforeExtrema = totalPoints(sigmaStart);
+const sigmaExtrema = runVector(1, "add_extrema", {});
+if (totalPoints(sigmaExtrema) < pointsBeforeExtrema) {
+  throw new Error("vector add extrema removed points");
+}
+const sigmaEllipse = JSON.parse(add_ellipse(1, 80, 80, 340, 340));
+assertEqual(
+  sigmaEllipse.contour_count,
+  sigmaExtrema.contour_count + 1,
+  "vector boolean setup contour count",
+);
+const sigmaBoolean = runVector(1, "boolean", {
+  contour_a: 0,
+  contour_b: sigmaEllipse.contour_count - 1,
+  boolean_op: "union",
+});
+if (sigmaBoolean.contour_count < 1 || totalPoints(sigmaBoolean) < 3) {
+  throw new Error("vector boolean union produced no usable contour");
+}
+const sigmaDiagAfter = JSON.parse(glyph_diagnostics(1));
+if (!Array.isArray(sigmaDiagAfter.comb)) {
+  throw new Error("sigma diagnostics after boolean missing comb");
+}
+
 let importError = "";
 try {
   import_font(new TextEncoder().encode("nope"), 0);
@@ -93,6 +184,30 @@ const cffSigma = JSON.parse(search_glyphs("U+03A3", 10)).at(0);
 assertEqual(cffSigma.name, "Sigma", "CFF sigma search");
 if (JSON.parse(glyph_detail(cffSigma.id)).contour_count < 1) {
   throw new Error("CFF sigma missing contours");
+}
+const cffDetail = JSON.parse(glyph_detail(cffSigma.id));
+const cffDiag = JSON.parse(glyph_diagnostics(cffSigma.id));
+if (typeof cffDiag.extrema_count !== "number" || !Array.isArray(cffDiag.comb)) {
+  throw new Error("CFF sigma diagnostics missing extrema or comb");
+}
+const cffFirst = cffDetail.contours.at(0).points.at(0);
+const cffMoved = runVector(cffSigma.id, "move", { dx: 2, dy: 2 });
+assertEqual(cffMoved.contours.at(0).points.at(0).x, cffFirst.x + 2, "CFF vector move x");
+assertEqual(cffMoved.contours.at(0).points.at(0).y, cffFirst.y + 2, "CFF vector move y");
+const cffKind = runVector(cffSigma.id, "set_kind", {
+  contour: 0,
+  point: 0,
+  kind: "tangent",
+});
+assertEqual(cffKind.contours.at(0).points.at(0).kind, "Tangent", "CFF vector set kind");
+const cffPointsBeforeExtrema = totalPoints(cffKind);
+const cffExtrema = runVector(cffSigma.id, "add_extrema", {});
+if (totalPoints(cffExtrema) < cffPointsBeforeExtrema) {
+  throw new Error("CFF vector add extrema removed points");
+}
+const cffDiagAfter = JSON.parse(glyph_diagnostics(cffSigma.id));
+if (!Array.isArray(cffDiagAfter.tangent_breaks)) {
+  throw new Error("CFF sigma diagnostics after vector ops missing tangent breaks");
 }
 reset_font();
 assertEqual(
@@ -213,5 +328,6 @@ console.log(
   "e2e wasm ok: version " + version()
     + ", project " + String(project.length) + " bytes"
     + ", exported ttf " + String(exported.length) + " bytes"
+    + ", vector sample/import proof ok"
     + ", validation issues after cut " + String(validation_issue_count()),
 );

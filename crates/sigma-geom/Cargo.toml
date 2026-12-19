@@ -8,3 +8,4 @@ description = "Paths, Bezier curves, booleans, fitting, and offsets."
 
 [dependencies]
 serde.workspace = true
+i_overlay = "9"

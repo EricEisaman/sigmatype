@@ -9,9 +9,11 @@ import init, {
   add_ellipse,
   cut_contour,
   delete_point,
+  glyph_diagnostics,
   insert_point,
   move_point,
   slice_line,
+  vector_op,
   project_schema_version,
   validation_issue_count,
   validation_issues,
@@ -77,6 +79,35 @@ interface Contour {
 
 interface GlyphDetail extends GlyphSummary {
   contours: Array<Contour>;
+}
+
+interface TangentBreak {
+  contour_index: number;
+  point_index: number;
+  angle_degrees: number;
+}
+
+interface HandleRatio {
+  contour_index: number;
+  point_index: number;
+  ratio: number;
+}
+
+interface CombSample {
+  x: number;
+  y: number;
+  normal_x: number;
+  normal_y: number;
+  curvature: number;
+}
+
+interface GlyphDiagnostics {
+  extrema_count: number;
+  inflection_count: number;
+  tangent_breaks: Array<TangentBreak>;
+  handle_ratios: Array<HandleRatio>;
+  max_handle_ratio: number;
+  comb: Array<CombSample>;
 }
 
 interface SigmaTypeAgent {
@@ -160,6 +191,17 @@ interface ViewTransform {
 let activeTool: Tool = "edit";
 let previousTool: Tool = "edit";
 let selectedPoint: PointRef | null = null;
+let selectedPoints: Array<PointRef> = new Array<PointRef>();
+let marqueeDrag: { start: FontPoint; current: FontPoint; additive: boolean } | null = null;
+interface SelectionBounds { xMin: number; yMin: number; xMax: number; yMax: number }
+let transformDrag: {
+  handle: string;
+  start: FontPoint;
+  current: FontPoint;
+  bounds: SelectionBounds;
+} | null = null;
+let showComb = false;
+let diagnosticsCache: GlyphDiagnostics | null = null;
 let hoverPoint: PointRef | null = null;
 let dragPoint: (PointRef & { from: FontPoint; moved: boolean }) | null = null;
 let panDrag: { startX: number; startY: number; panX: number; panY: number } | null = null;
@@ -243,7 +285,11 @@ function updateSelectedInfo(): void {
         + " (" + String(Math.round(point.x)) + ", " + String(Math.round(point.y)) + ")";
     }
   }
+  if (selectionRefs().length > 1) {
+    text += " · " + String(selectionRefs().length) + " points selected";
+  }
   setText("selected-glyph-info", text);
+  updateVectorPanel();
 }
 
 function refreshSummary(summaryJson?: string): FontSummary {
@@ -310,7 +356,7 @@ function selectGlyph(id: number): GlyphDetail {
     const glyph = glyphs.at(index);
     button.classList.toggle("active", glyph !== undefined && glyph.id === selectedId);
   });
-  selectedPoint = null;
+  clearSelection();
   hoverPoint = null;
   measureStart = null;
   measureEnd = null;
@@ -319,8 +365,14 @@ function selectGlyph(id: number): GlyphDetail {
   penPoints = new Array<FontPoint>();
   penHover = null;
   ellipseDrag = null;
+  marqueeDrag = null;
+  transformDrag = null;
+  diagnosticsCache = null;
   syncBackdropControls();
   updateSelectedInfo();
+  if (showComb) {
+    refreshDiagnostics();
+  }
   draw();
   return detail;
 }
@@ -654,9 +706,7 @@ function draw(): void {
       if (!point) {
         continue;
       }
-      const selected = selectedPoint !== null
-        && selectedPoint.contourIndex === contourIndex
-        && selectedPoint.pointIndex === pointIndex;
+      const selected = isSelected(contourIndex, pointIndex);
       const hovered = hoverPoint !== null
         && hoverPoint.contourIndex === contourIndex
         && hoverPoint.pointIndex === pointIndex;
@@ -678,6 +728,101 @@ function draw(): void {
         context.fill();
       }
     }
+  }
+
+  if (showComb && diagnosticsCache) {
+    context.strokeStyle = "rgba(232, 121, 249, 0.55)";
+    context.lineWidth = 1;
+    context.beginPath();
+    for (const sample of diagnosticsCache.comb) {
+      const length = Math.min(160, Math.abs(sample.curvature) * 20000);
+      context.moveTo(mapX(sample.x), mapY(sample.y));
+      context.lineTo(
+        mapX(sample.x + sample.normal_x * length),
+        mapY(sample.y + sample.normal_y * length),
+      );
+    }
+    context.stroke();
+    context.strokeStyle = "#f87171";
+    context.lineWidth = 1.5;
+    for (const brk of diagnosticsCache.tangent_breaks) {
+      const point = detail.contours.at(brk.contour_index)?.points.at(brk.point_index);
+      if (!point) {
+        continue;
+      }
+      const px = mapX(point.x);
+      const py = mapY(point.y);
+      context.beginPath();
+      context.moveTo(px - 6, py - 6);
+      context.lineTo(px + 6, py + 6);
+      context.moveTo(px + 6, py - 6);
+      context.lineTo(px - 6, py + 6);
+      context.stroke();
+    }
+  }
+
+  const selBounds = activeTool === "edit" ? selectionBoundsTs() : null;
+  if (selBounds && selectionRefs().length > 0) {
+    context.strokeStyle = "rgba(34, 211, 238, 0.8)";
+    context.lineWidth = 1;
+    context.strokeRect(
+      mapX(selBounds.xMin),
+      mapY(selBounds.yMax),
+      (selBounds.xMax - selBounds.xMin) * scale,
+      (selBounds.yMax - selBounds.yMin) * scale,
+    );
+    context.fillStyle = "#ffffff";
+    context.strokeStyle = "#0891b2";
+    for (const handle of handlePositions(selBounds)) {
+      context.fillRect(mapX(handle.x) - 3.5, mapY(handle.y) - 3.5, 7, 7);
+      context.strokeRect(mapX(handle.x) - 3.5, mapY(handle.y) - 3.5, 7, 7);
+    }
+  }
+
+  if (marqueeDrag) {
+    const xMin = Math.min(marqueeDrag.start.x, marqueeDrag.current.x);
+    const xMax = Math.max(marqueeDrag.start.x, marqueeDrag.current.x);
+    const yMin = Math.min(marqueeDrag.start.y, marqueeDrag.current.y);
+    const yMax = Math.max(marqueeDrag.start.y, marqueeDrag.current.y);
+    context.strokeStyle = "#22d3ee";
+    context.fillStyle = "rgba(34, 211, 238, 0.12)";
+    context.setLineDash(Array.of(5, 4));
+    context.fillRect(mapX(xMin), mapY(yMax), (xMax - xMin) * scale, (yMax - yMin) * scale);
+    context.strokeRect(mapX(xMin), mapY(yMax), (xMax - xMin) * scale, (yMax - yMin) * scale);
+    context.setLineDash(new Array<number>());
+  }
+
+  if (transformDrag) {
+    const b = transformDrag.bounds;
+    const ghost: SelectionBounds = { xMin: b.xMin, yMin: b.yMin, xMax: b.xMax, yMax: b.yMax };
+    const dx = transformDrag.current.x - transformDrag.start.x;
+    const dy = transformDrag.current.y - transformDrag.start.y;
+    if (transformDrag.handle === "move") {
+      ghost.xMin += dx;
+      ghost.xMax += dx;
+      ghost.yMin += dy;
+      ghost.yMax += dy;
+    } else {
+      if (transformDrag.handle.includes("w")) ghost.xMin = transformDrag.current.x;
+      if (transformDrag.handle.includes("e")) ghost.xMax = transformDrag.current.x;
+      if (transformDrag.handle.includes("n")) ghost.yMax = transformDrag.current.y;
+      if (transformDrag.handle.includes("s")) ghost.yMin = transformDrag.current.y;
+    }
+    context.strokeStyle = "#e879f9";
+    context.setLineDash(Array.of(6, 4));
+    context.strokeRect(
+      mapX(Math.min(ghost.xMin, ghost.xMax)),
+      mapY(Math.max(ghost.yMin, ghost.yMax)),
+      Math.abs(ghost.xMax - ghost.xMin) * scale,
+      Math.abs(ghost.yMax - ghost.yMin) * scale,
+    );
+    context.setLineDash(new Array<number>());
+    context.fillStyle = "#f0abfc";
+    context.fillText(
+      transformDrag.handle + " dx " + String(Math.round(dx)) + " dy " + String(Math.round(dy)),
+      mapX(transformDrag.current.x) + 10,
+      mapY(transformDrag.current.y) - 10,
+    );
   }
 
   if (measureStart && measureEnd) {
@@ -1586,6 +1731,256 @@ function createFillControls(container: HTMLElement): void {
   container.append(outlineLabel);
 }
 
+function createVectorControls(panel: HTMLDivElement): void {
+  const info = document.createElement("span");
+  info.className = "tool-hint vector-selection-info";
+  info.textContent = "0 selected";
+  panel.append(info);
+  const row = (labelText: string): HTMLDivElement => {
+    const div = document.createElement("div");
+    div.className = "vector-row";
+    const label = document.createElement("span");
+    label.className = "vector-row-label";
+    label.textContent = labelText;
+    div.append(label);
+    panel.append(div);
+    return div;
+  };
+  const button = (
+    parent: HTMLDivElement,
+    label: string,
+    action: () => void,
+  ): HTMLButtonElement => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tool-button vector-button";
+    btn.textContent = label;
+    btn.addEventListener("click", action);
+    parent.append(btn);
+    return btn;
+  };
+  const numberField = (
+    parent: HTMLDivElement,
+    label: string,
+    className: string,
+    value: string,
+  ): void => {
+    const wrap = document.createElement("label");
+    wrap.className = "vector-field";
+    const text = document.createElement("span");
+    text.textContent = label;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = "any";
+    input.className = className;
+    input.value = value;
+    wrap.append(text, input);
+    parent.append(wrap);
+  };
+  const fieldValue = (className: string, fallback: number): number => {
+    const element = panel.querySelector("." + className) as HTMLInputElement | null;
+    const value = element ? Number(element.value) : fallback;
+    return Number.isFinite(value) ? value : fallback;
+  };
+  const primaryParams = (): Record<string, unknown> => {
+    const primary = selectedPoint ?? selectionRefs().at(0);
+    return {
+      contour: primary ? primary.contourIndex : 0,
+      point: primary ? primary.pointIndex : 0,
+    };
+  };
+
+  const moveRow = row("Move");
+  numberField(moveRow, "dx", "vector-dx", "10");
+  numberField(moveRow, "dy", "vector-dy", "0");
+  button(moveRow, "Move", () => {
+    runVectorOp("move", {
+      dx: fieldValue("vector-dx", 0),
+      dy: fieldValue("vector-dy", 0),
+    }, "Selection moved by numeric offset.");
+  });
+
+  const scaleRow = row("Scale");
+  numberField(scaleRow, "sx", "vector-sx", "1.1");
+  numberField(scaleRow, "sy", "vector-sy", "1.1");
+  button(scaleRow, "Scale", () => {
+    runVectorOp("scale", {
+      sx: fieldValue("vector-sx", 1),
+      sy: fieldValue("vector-sy", 1),
+    }, "Selection scaled around its center.");
+  });
+
+  const rotateRow = row("Rotate");
+  numberField(rotateRow, "deg", "vector-rotate", "15");
+  button(rotateRow, "Rotate", () => {
+    runVectorOp("rotate", {
+      degrees: fieldValue("vector-rotate", 0),
+    }, "Selection rotated around its center.");
+  });
+
+  const skewRow = row("Skew");
+  numberField(skewRow, "x deg", "vector-skew-x", "10");
+  numberField(skewRow, "y deg", "vector-skew-y", "0");
+  button(skewRow, "Skew", () => {
+    runVectorOp("skew", {
+      x_degrees: fieldValue("vector-skew-x", 0),
+      y_degrees: fieldValue("vector-skew-y", 0),
+    }, "Selection skewed around its center.");
+  });
+
+  const alignRow = row("Align");
+  const alignModes = Array.of(
+    Array.of("Left", "left"),
+    Array.of("Center X", "center_x"),
+    Array.of("Right", "right"),
+    Array.of("Bottom", "bottom"),
+    Array.of("Center Y", "center_y"),
+    Array.of("Top", "top"),
+  );
+  for (const pair of alignModes) {
+    const label = pair.at(0) ?? "";
+    const mode = pair.at(1) ?? "";
+    button(alignRow, label, () => {
+      runVectorOp("align", { mode }, "Selection aligned " + label + ".");
+    });
+  }
+
+  const distributeRow = row("Distribute");
+  button(distributeRow, "Horizontal", () => {
+    runVectorOp("distribute", { axis: "horizontal" }, "Points distributed horizontally.");
+  });
+  button(distributeRow, "Vertical", () => {
+    runVectorOp("distribute", { axis: "vertical" }, "Points distributed vertically.");
+  });
+  button(distributeRow, "Flip H", () => {
+    runVectorOp("flip_horizontal", {}, "Selection flipped horizontally.");
+  });
+  button(distributeRow, "Flip V", () => {
+    runVectorOp("flip_vertical", {}, "Selection flipped vertically.");
+  });
+
+  createVectorControlsRest(panel, row, button, numberField, fieldValue, primaryParams);
+}
+
+type VectorRowFn = (labelText: string) => HTMLDivElement;
+type VectorButtonFn = (
+  parent: HTMLDivElement,
+  label: string,
+  action: () => void,
+) => HTMLButtonElement;
+type VectorFieldFn = (
+  parent: HTMLDivElement,
+  label: string,
+  className: string,
+  value: string,
+) => void;
+type VectorValueFn = (className: string, fallback: number) => number;
+
+function createVectorControlsRest(
+  panel: HTMLDivElement,
+  row: VectorRowFn,
+  button: VectorButtonFn,
+  numberField: VectorFieldFn,
+  fieldValue: VectorValueFn,
+  primaryParams: () => Record<string, unknown>,
+): void {
+  const contourRow = row("Contour");
+  button(contourRow, "Reverse", () => {
+    runVectorOp("reverse", primaryParams(), "Contour direction reversed. Reselect points.", true);
+  });
+  button(contourRow, "Set start", () => {
+    runVectorOp("set_start", primaryParams(), "Start point set. Reselect points.", true);
+  });
+  button(contourRow, "Add extrema", () => {
+    const before = detail
+      ? detail.contours.reduce((sum, contour) => sum + contour.points.length, 0)
+      : 0;
+    if (!runVectorOp("add_extrema", {}, "Extrema points added. Reselect points.", false)) {
+      return;
+    }
+    const after = detail
+      ? detail.contours.reduce((sum, contour) => sum + contour.points.length, 0)
+      : 0;
+    if (after === before) {
+      setHint("No extrema to add. Selection kept.");
+    } else {
+      clearSelection();
+      updateSelectedInfo();
+      draw();
+    }
+  });
+
+  const kindRow = row("Point kind");
+  const kinds = Array.of(
+    Array.of("Corner", "corner"),
+    Array.of("Smooth", "smooth"),
+    Array.of("Tangent", "tangent"),
+  );
+  for (const pair of kinds) {
+    const label = pair.at(0) ?? "";
+    const kind = pair.at(1) ?? "";
+    button(kindRow, label, () => {
+      const params = primaryParams();
+      params.kind = kind;
+      runVectorOp("set_kind", params, "Point kind set to " + label + ".");
+    });
+  }
+
+  const booleanRow = row("Boolean");
+  numberField(booleanRow, "A", "vector-bool-a", "0");
+  numberField(booleanRow, "B", "vector-bool-b", "1");
+  const booleanOps = Array.of(
+    Array.of("Union", "union"),
+    Array.of("Subtract", "subtract"),
+    Array.of("Intersect", "intersect"),
+    Array.of("Divide", "divide"),
+  );
+  for (const pair of booleanOps) {
+    const label = pair.at(0) ?? "";
+    const booleanOp = pair.at(1) ?? "";
+    button(booleanRow, label, () => {
+      runVectorOp("boolean", {
+        contour_a: Math.round(fieldValue("vector-bool-a", 0)),
+        contour_b: Math.round(fieldValue("vector-bool-b", 1)),
+        boolean_op: booleanOp,
+      }, "Boolean " + label + " complete. Reselect points.", true);
+    });
+  }
+
+  const tensionRow = row("Tension");
+  numberField(tensionRow, "factor", "vector-tension", "1.1");
+  button(tensionRow, "Apply tension", () => {
+    runVectorOp("tension", {
+      factor: fieldValue("vector-tension", 1),
+    }, "Handle tension scaled.");
+  });
+
+  const diagRow = row("Diagnostics");
+  button(diagRow, "Toggle comb G", () => {
+    showComb = !showComb;
+    if (showComb) {
+      refreshDiagnostics();
+    }
+    setHint(showComb ? "Curvature comb on." : "Curvature comb off.");
+    updateVectorPanel();
+    draw();
+  });
+  button(diagRow, "Refresh", () => {
+    refreshDiagnostics();
+    draw();
+  });
+  const diag = document.createElement("span");
+  diag.className = "tool-hint vector-diagnostics";
+  diag.textContent = "Diagnostics not loaded. Toggle comb or press G.";
+  panel.append(diag);
+  const hint = document.createElement("span");
+  hint.className = "tool-hint";
+  hint.textContent = "Shift+click toggles points. Drag empty space for marquee. "
+    + "Drag handles to scale, drag inside bounds to move. Arrows nudge, "
+    + "Shift+arrows Power Nudge, Alt+arrows Lever.";
+  panel.append(hint);
+}
+
 function setEditorTab(tab: string): void {
   document.querySelectorAll<HTMLButtonElement>(".editor-tab").forEach((button) => {
     button.classList.toggle("active", button.dataset.tab === tab);
@@ -1611,6 +2006,7 @@ function createEditorTabs(): void {
   const panelById = new Map<string, HTMLDivElement>();
   const specs = Array.of(
     { id: "tools", label: "Tools" },
+    { id: "vector", label: "Vector" },
     { id: "backdrop", label: "Backdrop" },
     { id: "workflow", label: "Workflow" },
     { id: "export", label: "Export" },
@@ -1643,6 +2039,7 @@ function createEditorTabs(): void {
   const exportPanel = panelById.get("export");
   const publishPanel = panelById.get("publish");
   const toolsPanel = panelById.get("tools");
+  const vectorPanel = panelById.get("vector");
   const backdropPanel = panelById.get("backdrop");
   const viewPanel = panelById.get("view");
   if (workflow && workflowPanel) workflowPanel.append(workflow);
@@ -1651,6 +2048,11 @@ function createEditorTabs(): void {
   if (toolbar && toolsPanel) toolsPanel.append(toolbar);
   if (backdropControls && backdropPanel) backdropPanel.append(backdropControls);
   if (backdropPanel) createFillControls(backdropPanel);
+  if (vectorPanel) {
+    vectorPanel.className = "editor-tab-panel vector-controls";
+    createVectorControls(vectorPanel);
+    updateVectorPanel();
+  }
   if (viewPanel) {
     viewPanel.className = "editor-tab-panel view-controls";
     createFillControls(viewPanel);
@@ -2234,6 +2636,214 @@ function applyDetail(json: string, hint: string): GlyphDetail {
   return detail;
 }
 
+function selectionRefs(): Array<PointRef> {
+  if (selectedPoints.length > 0) {
+    return selectedPoints;
+  }
+  return selectedPoint ? Array.of(selectedPoint) : new Array<PointRef>();
+}
+
+function isSelected(contourIndex: number, pointIndex: number): boolean {
+  return selectionRefs().some(
+    (ref) => ref.contourIndex === contourIndex && ref.pointIndex === pointIndex,
+  );
+}
+
+function setSelection(refs: Array<PointRef>): void {
+  selectedPoints = refs;
+  selectedPoint = refs.at(refs.length - 1) ?? null;
+  updateSelectedInfo();
+  updateVectorPanel();
+  draw();
+}
+
+function clearSelection(): void {
+  selectedPoints = new Array<PointRef>();
+  selectedPoint = null;
+}
+
+function pruneSelection(): void {
+  if (!detail) {
+    clearSelection();
+    return;
+  }
+  selectedPoints = selectedPoints.filter((ref) => {
+    const contour = detail?.contours.at(ref.contourIndex);
+    return contour !== undefined && ref.pointIndex < contour.points.length;
+  });
+  if (selectedPoint) {
+    const contour = detail.contours.at(selectedPoint.contourIndex);
+    if (!contour || selectedPoint.pointIndex >= contour.points.length) {
+      selectedPoint = selectedPoints.at(0) ?? null;
+    }
+  }
+}
+
+function selectionBoundsTs(): SelectionBounds | null {
+  if (!detail) {
+    return null;
+  }
+  let bounds: SelectionBounds | null = null;
+  for (const ref of selectionRefs()) {
+    const point = detail.contours.at(ref.contourIndex)?.points.at(ref.pointIndex);
+    if (!point) {
+      continue;
+    }
+    if (!bounds) {
+      bounds = { xMin: point.x, yMin: point.y, xMax: point.x, yMax: point.y };
+    } else {
+      bounds.xMin = Math.min(bounds.xMin, point.x);
+      bounds.yMin = Math.min(bounds.yMin, point.y);
+      bounds.xMax = Math.max(bounds.xMax, point.x);
+      bounds.yMax = Math.max(bounds.yMax, point.y);
+    }
+  }
+  return bounds;
+}
+
+function refreshDiagnostics(): void {
+  try {
+    diagnosticsCache = JSON.parse(glyph_diagnostics(selectedId)) as GlyphDiagnostics;
+  } catch {
+    diagnosticsCache = null;
+  }
+  updateVectorPanel();
+}
+
+function updateVectorPanel(): void {
+  const info = document.querySelector(".vector-selection-info");
+  if (info) {
+    const refs = selectionRefs();
+    const bounds = selectionBoundsTs();
+    let text = String(refs.length) + " selected";
+    if (bounds) {
+      text += " · x " + String(Math.round(bounds.xMin))
+        + " to " + String(Math.round(bounds.xMax))
+        + " · y " + String(Math.round(bounds.yMin))
+        + " to " + String(Math.round(bounds.yMax));
+    }
+    info.textContent = text;
+  }
+  const diag = document.querySelector(".vector-diagnostics");
+  if (diag) {
+    if (!diagnosticsCache) {
+      diag.textContent = "Diagnostics not loaded. Toggle comb or press G.";
+    } else {
+      const d = diagnosticsCache;
+      diag.textContent = "extrema " + String(d.extrema_count)
+        + " · inflections " + String(d.inflection_count)
+        + " · tangent breaks " + String(d.tangent_breaks.length)
+        + " · max handle ratio " + d.max_handle_ratio.toFixed(2)
+        + " (1.00 is even)";
+    }
+  }
+}
+
+function runVectorOpWithRefs(
+  op: string,
+  params: Record<string, unknown>,
+  refs: Array<PointRef>,
+  hint: string,
+  clearAfter = false,
+): boolean {
+  params.points = refs.map((ref) => Array.of(ref.contourIndex, ref.pointIndex));
+  try {
+    applyDetail(vector_op(selectedId, op, JSON.stringify(params)), hint);
+    if (clearAfter) {
+      clearSelection();
+      updateSelectedInfo();
+    } else {
+      pruneSelection();
+    }
+    if (showComb) {
+      refreshDiagnostics();
+    }
+    updateVectorPanel();
+    draw();
+    return true;
+  } catch (error) {
+    try {
+      detail = JSON.parse(glyph_detail(selectedId)) as GlyphDetail;
+    } catch {
+      detail = detail;
+    }
+    setHint(op + " failed: " + errorMessage(error));
+    draw();
+    return false;
+  }
+}
+
+function runVectorOp(
+  op: string,
+  params: Record<string, unknown>,
+  hint: string,
+  clearAfter = false,
+): boolean {
+  return runVectorOpWithRefs(op, params, selectionRefs(), hint, clearAfter);
+}
+
+function leverNudge(dx: number, dy: number): void {
+  const primary = selectedPoint ?? selectionRefs().at(0);
+  if (!detail || !primary) {
+    return;
+  }
+  const contour = detail.contours.at(primary.contourIndex);
+  if (!contour || contour.points.length < 3) {
+    return;
+  }
+  const count = contour.points.length;
+  const neighbors = Array.of(
+    { contourIndex: primary.contourIndex, pointIndex: (primary.pointIndex + count - 1) % count },
+    { contourIndex: primary.contourIndex, pointIndex: (primary.pointIndex + 1) % count },
+  );
+  const moved = runVectorOpWithRefs(
+    "move",
+    { dx: dx / 2, dy: dy / 2 },
+    neighbors,
+    "Lever nudge: neighbors follow at half distance.",
+  );
+  if (moved) {
+    runVectorOpWithRefs(
+      "move",
+      { dx, dy },
+      Array.of(primary),
+      "Lever nudge complete.",
+    );
+  }
+}
+
+function handlePositions(bounds: SelectionBounds): Array<{ id: string; x: number; y: number }> {
+  const cx = (bounds.xMin + bounds.xMax) / 2;
+  const cy = (bounds.yMin + bounds.yMax) / 2;
+  return Array.of(
+    { id: "nw", x: bounds.xMin, y: bounds.yMax },
+    { id: "n", x: cx, y: bounds.yMax },
+    { id: "ne", x: bounds.xMax, y: bounds.yMax },
+    { id: "e", x: bounds.xMax, y: cy },
+    { id: "se", x: bounds.xMax, y: bounds.yMin },
+    { id: "s", x: cx, y: bounds.yMin },
+    { id: "sw", x: bounds.xMin, y: bounds.yMin },
+    { id: "w", x: bounds.xMin, y: cy },
+  );
+}
+
+function handleAt(event: PointerEvent): string | null {
+  const bounds = selectionBoundsTs();
+  if (!bounds || selectionRefs().length === 0) {
+    return null;
+  }
+  const rect = canvas.getBoundingClientRect();
+  const mouseX = event.clientX - rect.left;
+  const mouseY = event.clientY - rect.top;
+  for (const handle of handlePositions(bounds)) {
+    const screen = fontToScreen(handle);
+    if (Math.hypot(screen.x - mouseX, screen.y - mouseY) < 10) {
+      return handle.id;
+    }
+  }
+  return null;
+}
+
 function commitPen(): void {
   const points = penPoints.filter((point, index) => {
     const previous = penPoints.at(index - 1);
@@ -2361,18 +2971,16 @@ function redoMove(): GlyphDetail | null {
 }
 
 function nudgeSelected(dx: number, dy: number): void {
-  if (!detail || !selectedPoint) {
+  if (!detail || selectionRefs().length === 0) {
     return;
   }
-  const point = detail.contours.at(selectedPoint.contourIndex)
-    ?.points.at(selectedPoint.pointIndex);
-  if (!point) {
-    return;
-  }
-  commitMove(
-    selectedPoint.contourIndex,
-    selectedPoint.pointIndex,
-    { x: Math.round(point.x) + dx, y: Math.round(point.y) + dy },
+  const power = Math.abs(dx) > 1 || Math.abs(dy) > 1;
+  runVectorOp(
+    "move",
+    { dx, dy },
+    (power ? "Power Nudge " : "Nudge ")
+      + String(selectionRefs().length) + " points by "
+      + String(dx) + ", " + String(dy) + ".",
   );
 }
 
@@ -2487,20 +3095,54 @@ canvas.addEventListener("pointerdown", (event: PointerEvent) => {
     draw();
     return;
   }
+  const position = screenToFont(event.clientX, event.clientY);
+  const handle = handleAt(event);
+  if (handle) {
+    const bounds = selectionBoundsTs();
+    if (bounds) {
+      transformDrag = { handle, start: position, current: position, bounds };
+      draw();
+      return;
+    }
+  }
   const hit = pointAt(event.clientX, event.clientY);
-  selectedPoint = hit;
+  if (hit && event.shiftKey) {
+    const before = selectionRefs();
+    const refs = before.filter(
+      (ref) => ref.contourIndex !== hit.contourIndex || ref.pointIndex !== hit.pointIndex,
+    );
+    if (refs.length === before.length) {
+      refs.push(hit);
+    }
+    setSelection(refs);
+    setHint(String(refs.length) + " points selected. Shift+click toggles points.");
+    return;
+  }
   if (hit && detail) {
+    if (!isSelected(hit.contourIndex, hit.pointIndex)) {
+      selectedPoints = Array.of(hit);
+    }
+    selectedPoint = hit;
     const point = detail.contours.at(hit.contourIndex)?.points.at(hit.pointIndex);
     if (point) {
       dragPoint = { ...hit, from: { x: point.x, y: point.y }, moved: false };
     }
-  } else if (backdrop && backdrop.visible && !backdrop.locked) {
+  } else if (backdrop && backdrop.visible && !backdrop.locked && event.altKey) {
     backdropDrag = {
-      start: screenToFont(event.clientX, event.clientY),
+      start: position,
       offsetX: backdrop.offsetX,
       offsetY: backdrop.offsetY,
     };
     setHint("Dragging backdrop alignment. Lock it when aligned to baseline and x-height.");
+  } else {
+    const bounds = selectionBoundsTs();
+    if (bounds && selectionRefs().length > 1
+      && position.x >= bounds.xMin && position.x <= bounds.xMax
+      && position.y >= bounds.yMin && position.y <= bounds.yMax) {
+      transformDrag = { handle: "move", start: position, current: position, bounds };
+    } else {
+      marqueeDrag = { start: position, current: position, additive: event.shiftKey };
+    }
   }
   updateSelectedInfo();
   draw();
@@ -2558,6 +3200,16 @@ canvas.addEventListener("pointermove", (event: PointerEvent) => {
     backdrop.offsetX = backdropDrag.offsetX + position.x - backdropDrag.start.x;
     backdrop.offsetY = backdropDrag.offsetY + position.y - backdropDrag.start.y;
     syncBackdropControls();
+    draw();
+    return;
+  }
+  if (marqueeDrag) {
+    marqueeDrag.current = screenToFont(event.clientX, event.clientY);
+    draw();
+    return;
+  }
+  if (transformDrag) {
+    transformDrag.current = screenToFont(event.clientX, event.clientY);
     draw();
     return;
   }
@@ -2658,6 +3310,82 @@ canvas.addEventListener("pointerup", (event: PointerEvent) => {
     commitEllipse();
     return;
   }
+  if (marqueeDrag) {
+    const drag = marqueeDrag;
+    marqueeDrag = null;
+    const xMin = Math.min(drag.start.x, drag.current.x);
+    const xMax = Math.max(drag.start.x, drag.current.x);
+    const yMin = Math.min(drag.start.y, drag.current.y);
+    const yMax = Math.max(drag.start.y, drag.current.y);
+    const refs = drag.additive ? selectionRefs().slice() : new Array<PointRef>();
+    if (detail && (xMax - xMin > 2 || yMax - yMin > 2)) {
+      for (let c = 0; c < detail.contours.length; c += 1) {
+        const contour = detail.contours.at(c);
+        if (!contour) {
+          continue;
+        }
+        for (let i = 0; i < contour.points.length; i += 1) {
+          const point = contour.points.at(i);
+          if (point && point.x >= xMin && point.x <= xMax
+            && point.y >= yMin && point.y <= yMax
+            && !refs.some((ref) => ref.contourIndex === c && ref.pointIndex === i)) {
+            refs.push({ contourIndex: c, pointIndex: i });
+          }
+        }
+      }
+    }
+    setSelection(refs);
+    setHint(String(refs.length) + " points selected. Drag handles or use the Vector tab.");
+    return;
+  }
+  if (transformDrag) {
+    const drag = transformDrag;
+    transformDrag = null;
+    const dx = drag.current.x - drag.start.x;
+    const dy = drag.current.y - drag.start.y;
+    if (dx === 0 && dy === 0) {
+      draw();
+      return;
+    }
+    if (drag.handle === "move") {
+      runVectorOp("move", { dx, dy }, "Selection moved.");
+      return;
+    }
+    const b = drag.bounds;
+    const width = Math.max(1, b.xMax - b.xMin);
+    const height = Math.max(1, b.yMax - b.yMin);
+    let sx = 1;
+    let sy = 1;
+    let cx = (b.xMin + b.xMax) / 2;
+    let cy = (b.yMin + b.yMax) / 2;
+    if (drag.handle.includes("e")) {
+      sx = (drag.current.x - b.xMin) / width;
+      cx = b.xMin;
+    }
+    if (drag.handle.includes("w")) {
+      sx = (b.xMax - drag.current.x) / width;
+      cx = b.xMax;
+    }
+    if (drag.handle.includes("n")) {
+      sy = (drag.current.y - b.yMin) / height;
+      cy = b.yMin;
+    }
+    if (drag.handle.includes("s")) {
+      sy = (b.yMax - drag.current.y) / height;
+      cy = b.yMax;
+    }
+    if (sx <= 0.01 || sy <= 0.01) {
+      setHint("Scale drag was too small or crossed the opposite edge.");
+      draw();
+      return;
+    }
+    runVectorOp(
+      "scale",
+      { sx, sy, cx, cy },
+      "Selection scaled x" + sx.toFixed(2) + " y" + sy.toFixed(2) + ".",
+    );
+    return;
+  }
   if (backdropDrag) {
     backdropDrag = null;
     syncBackdropControls();
@@ -2668,7 +3396,13 @@ canvas.addEventListener("pointerup", (event: PointerEvent) => {
     const drag = dragPoint;
     const point = detail.contours.at(drag.contourIndex)?.points.at(drag.pointIndex);
     dragPoint = null;
-    if (point && drag.moved) {
+    if (point && drag.moved && selectionRefs().length > 1) {
+      runVectorOp(
+        "move",
+        { dx: point.x - drag.from.x, dy: point.y - drag.from.y },
+        String(selectionRefs().length) + " points moved.",
+      );
+    } else if (point && drag.moved) {
       commitMove(drag.contourIndex, drag.pointIndex, { x: point.x, y: point.y }, drag.from);
     } else {
       draw();
@@ -2761,12 +3495,23 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
       "proof",
       "export",
     );
-    const stage = stages.at(Number(event.key) - 1);
+    const stageIndex = Number(event.key) - 1;
+    const stage = stageIndex >= 0 && stageIndex < stages.length
+      ? stages.at(stageIndex)
+      : undefined;
     if (stage) {
       event.preventDefault();
       setWorkflowStage(stage);
       return;
     }
+  }
+  if (event.altKey && !modifier && event.key.startsWith("Arrow")) {
+    event.preventDefault();
+    const step = event.shiftKey ? 10 : 1;
+    const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+    const dy = event.key === "ArrowDown" ? -step : event.key === "ArrowUp" ? step : 0;
+    leverNudge(dx, dy);
+    return;
   }
   if (modifier || event.altKey) {
     return;
@@ -2813,6 +3558,18 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
     event.preventDefault();
     searchInput.focus();
     searchInput.select();
+    return;
+  }
+  if (lower === "g") {
+    showComb = !showComb;
+    if (showComb) {
+      refreshDiagnostics();
+    }
+    setHint(showComb
+      ? "Curvature comb on. Magenta teeth show curvature, red X marks tangent breaks."
+      : "Curvature comb off.");
+    updateVectorPanel();
+    draw();
     return;
   }
   if (lower === "f") {
@@ -2876,7 +3633,7 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
     setHint("Rectangle is not in the toolbar yet. Pen P and Ellipse O create contours now.");
     return;
   }
-  if (event.key.startsWith("Arrow") && selectedPoint) {
+  if (event.key.startsWith("Arrow") && selectionRefs().length > 0) {
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;
     const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
@@ -2904,7 +3661,9 @@ window.addEventListener("keydown", (event: KeyboardEvent) => {
       measureStart = null;
       measureEnd = null;
     } else {
-      selectedPoint = null;
+      clearSelection();
+      marqueeDrag = null;
+      transformDrag = null;
     }
     updateSelectedInfo();
     draw();
