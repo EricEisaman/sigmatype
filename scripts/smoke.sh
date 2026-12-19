@@ -5,7 +5,7 @@ ensure_web_deps
 
 SMOKE_LOG="/tmp/sigmatype-smoke.log"
 SMOKE_INDEX="/tmp/sigmatype-smoke-index.html"
-(cd web && exec ./node_modules/.bin/vite --host 127.0.0.1 --port 5174 --strictPort) > "$SMOKE_LOG" 2>&1 &
+(cd web && exec ./node_modules/.bin/vite --host 127.0.0.1 --port 5174 --strictPort --bypass-lock) > "$SMOKE_LOG" 2>&1 &
 SMOKE_PID=$!
 trap 'kill "$SMOKE_PID" 2>/dev/null || true' EXIT INT TERM
 

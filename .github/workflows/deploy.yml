@@ -41,7 +41,7 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+        run: bash scripts/install-wasm-pack.sh
 
       - name: Test Rust workspace
         run: cargo test --workspace

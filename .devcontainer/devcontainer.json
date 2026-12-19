@@ -12,7 +12,7 @@
       "version": "24"
     }
   },
-  "postCreateCommand": "curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh",
+  "postCreateCommand": "bash scripts/install-wasm-pack.sh",
   "customizations": {
     "vscode": {
       "extensions": [

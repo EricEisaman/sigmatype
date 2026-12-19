@@ -324,6 +324,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn import_cff_opentype_fixture() {
+        let bytes = include_bytes!("../tests/fixtures/cff-test.otf");
+        let report = import_font(bytes, 0).expect("import CFF fixture");
+        assert_eq!(report.source_format, "OpenType CFF");
+        assert_eq!(report.font.meta.family_name, "Sigma CFF Test");
+        assert_eq!(report.font.outline_kind, OutlineKind::Cubic);
+        assert_eq!(report.font.glyphs.len(), 3);
+        let sigma_id = report.font.cmap[&0x03A3];
+        let sigma = &report.font.glyphs[sigma_id.0 as usize];
+        assert_eq!(sigma.name, "Sigma");
+        assert_eq!(sigma.advance, 600);
+        assert!(!sigma.contours.is_empty());
+        assert!(sigma.contours[0].points.len() >= 10);
+    }
+
+    #[test]
     fn import_rejects_invalid_and_woff2() {
         assert!(matches!(
             import_font(b"nope", 0),

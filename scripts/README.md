@@ -16,6 +16,7 @@ is set.
 | scripts/session-summary.sh | Read-only repo state evidence for end-of-session handoff, run by ./summary |
 | scripts/publish-sample.mjs | Regenerate the published sigma-scholar sample font, CSS, and metadata from the WASM core |
 | scripts/lib.sh | Shared shell helpers: Cargo environment, build job limit, port cleanup |
+| scripts/install-wasm-pack.sh | Install pinned wasm-pack 0.15.2 release tarball into ~/.cargo/bin |
 | scripts/user-e2e.sh | Print the user-assisted local dev server browser checklist |
 | scripts/verify.sh | Format, test, clippy, WASM build, web build, git status |
 | scripts/build-wasm.sh | Build sigma-wasm into web/src/wasm-pkg |

@@ -18,6 +18,7 @@ import {
   initSync,
   normalize_tag,
   project_schema_version,
+  reset_font,
   search_glyphs,
   validation_issue_count,
   validation_issues,
@@ -79,6 +80,25 @@ assertEqual(
   JSON.parse(current_font_summary()).glyph_count,
   2,
   "failed import keeps current font",
+);
+
+const cffBytes = await readFile(
+  new URL("../crates/sigma-codec/tests/fixtures/cff-test.otf", import.meta.url),
+);
+const cffSummary = JSON.parse(import_font(cffBytes, 0));
+assertEqual(cffSummary.family, "Sigma CFF Test", "CFF family");
+assertEqual(cffSummary.glyph_count, 3, "CFF glyph count");
+assertEqual(cffSummary.source_format, "OpenType CFF", "CFF source format");
+const cffSigma = JSON.parse(search_glyphs("U+03A3", 10)).at(0);
+assertEqual(cffSigma.name, "Sigma", "CFF sigma search");
+if (JSON.parse(glyph_detail(cffSigma.id)).contour_count < 1) {
+  throw new Error("CFF sigma missing contours");
+}
+reset_font();
+assertEqual(
+  JSON.parse(current_font_summary()).glyph_count,
+  2,
+  "reset after CFF import",
 );
 
 const added = JSON.parse(add_glyph("sigma", 0x03c3, 1));
