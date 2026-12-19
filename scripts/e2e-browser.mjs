@@ -1,0 +1,79 @@
+import { createRequire } from "node:module";
+
+const require = createRequire(new URL("../web/package.json", import.meta.url));
+const { chromium } = require("playwright-core");
+
+const baseUrl = process.env.SIGMATYPE_E2E_URL || "http://127.0.0.1:4173/";
+const errors = [];
+
+function assertEqual(actual, expected, label) {
+  if (actual !== expected) {
+    throw new Error(label + ": expected " + String(expected) + ", got " + String(actual));
+  }
+}
+
+async function text(page, selector) {
+  const value = await page.textContent(selector);
+  return value === null ? "" : value.trim();
+}
+
+const browser = await chromium.launch({
+  headless: true,
+  args: [
+    "--disable-background-networking",
+    "--disable-dev-shm-usage",
+    "--disable-extensions",
+    "--disable-gpu",
+    "--no-first-run",
+  ],
+});
+let page;
+try {
+  const context = await browser.newContext({
+    viewport: { width: 1024, height: 720 },
+    deviceScaleFactor: 1,
+    reducedMotion: "reduce",
+  });
+  page = await context.newPage();
+  page.on("pageerror", (error) => {
+    errors.push(String(error));
+  });
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      errors.push(message.text());
+    }
+  });
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+  await page.waitForFunction(() => {
+    const status = document.getElementById("wasm-status");
+    return status !== null && status.textContent === "WASM ready";
+  }, null, { timeout: 30000 });
+  assertEqual(await text(page, "#wasm-status"), "WASM ready", "wasm status");
+  assertEqual(await text(page, "#font-family"), "Sigma Scholar", "font family");
+  assertEqual(await text(page, "#glyph-count"), "2", "glyph count");
+  assertEqual(await text(page, "#mapped-count"), "1", "mapped count");
+  assertEqual(await text(page, "#validation-count"), "0 issues", "validation count");
+  const selected = await text(page, "#selected-glyph-info");
+  if (!selected.includes("Sigma") || !selected.includes("U+03A3")) {
+    throw new Error("selected glyph info missing Sigma U+03A3: " + selected);
+  }
+  const validation = await page.evaluate(async () => {
+    if (!window.SigmaTypeAgent) {
+      throw new Error("SigmaTypeAgent missing");
+    }
+    return window.SigmaTypeAgent.call("get_validation");
+  });
+  assertEqual(validation.issue_count, 0, "agent validation issue count");
+  if (errors.length > 0) {
+    throw new Error("browser errors: " + errors.join(" | "));
+  }
+  await context.close();
+} catch (error) {
+  if (page) {
+    await page.screenshot({ path: "/tmp/sigmatype-browser-failure.png" }).catch(() => {});
+  }
+  throw error;
+} finally {
+  await browser.close();
+}
+console.log("e2e browser ok: WASM ready, family Sigma Scholar, glyphs 2, validation 0 issues");

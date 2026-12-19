@@ -4,6 +4,7 @@ bash scripts/build-wasm.sh
 node scripts/e2e-wasm.mjs
 ensure_web_deps
 (cd web && npm run build)
+ensure_browser
 
 PREVIEW_LOG="/tmp/sigmatype-preview.log"
 PREVIEW_INDEX="/tmp/sigmatype-index.html"
@@ -28,6 +29,7 @@ set -- web/dist/assets/*.wasm
 test -f "$1"
 test -s "$1"
 echo "e2e preview ok: index, favicon, and $1 served on port 4173"
+node scripts/e2e-browser.mjs
 
 kill "$PREVIEW_PID" 2>/dev/null || true
 wait "$PREVIEW_PID" 2>/dev/null || true

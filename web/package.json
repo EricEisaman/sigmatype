@@ -11,6 +11,7 @@
     "build:wasm": ". $HOME/.cargo/env && wasm-pack build ../crates/sigma-wasm --target web --out-dir $PWD/src/wasm-pkg --out-name sigma_wasm"
   },
   "devDependencies": {
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   }
