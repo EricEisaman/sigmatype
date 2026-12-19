@@ -85,8 +85,9 @@ Codespaces memory.
 The Rust workspace owns durable font logic. The TypeScript shell owns browser
 interaction. The WASM boundary stays small and explicit so editor commands,
 project bytes, validation results, and export artifacts can cross it cleanly.
-Heavy export, import, and bulk work are intended to move into a Web Worker as
-those features land.
+Heavy import and export run in a Web Worker with transferable byte payloads.
+The editor shell keeps small explicit commands and surfaces worker errors in
+status text without freezing the canvas.
 
 ## The .agents directory
 
@@ -157,6 +158,7 @@ https://ericeisaman.github.io/sigmatype/
 | Editor core | Done |
 | IndexedDB project storage | Done |
 | TrueType export | Done |
+| Web Worker import and export | Done |
 | Font explorer | Planned |
 | OpenType and WOFF2 publish flow | Planned |
 

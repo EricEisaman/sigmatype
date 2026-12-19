@@ -3,9 +3,7 @@ import init, {
   add_glyph,
   current_font_summary,
   encode_current_font,
-  export_current_font,
   glyph_detail,
-  import_font,
   load_project,
   add_contour,
   add_ellipse,
@@ -21,6 +19,7 @@ import init, {
   search_glyphs,
   version,
 } from "./wasm-pkg/sigma_wasm.js";
+import { exportFontInWorker, importFontInWorker } from "./font-worker-client";
 
 interface Bounds {
   x_min: number;
@@ -710,7 +709,9 @@ async function openFile(file: File): Promise<void> {
   setText("import-status", "Opening " + file.name + "...");
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const opened = refreshSummary(import_font(bytes, 0));
+    setText("import-status", "Opening " + file.name + " in font worker...");
+    const imported = await importFontInWorker(bytes, 0);
+    const opened = refreshSummary(load_project(imported.projectBytes));
     clearHistory();
     setText(
       "import-status",
@@ -1037,9 +1038,10 @@ function exportMimeType(format: string): string {
   return "font/ttf";
 }
 
-function downloadCurrentTtf(): void {
+async function downloadCurrentTtf(): Promise<void> {
   try {
-    const bytes = export_current_font("ttf");
+    setText("export-status", "Compiling TTF in font worker...");
+    const bytes = await exportFontInWorker(encode_current_font(), "ttf");
     const filename = exportFilename("ttf");
     const blob = new Blob(Array.of(new Uint8Array(bytes).buffer), { type: "font/ttf" });
     const url = URL.createObjectURL(blob);
@@ -1068,11 +1070,13 @@ function createExportControls(panel: HTMLDivElement): void {
   button.className = "action-button export-button";
   button.textContent = "Download TTF";
   button.title = "Compile and download the current font as a validated TrueType font";
-  button.addEventListener("click", downloadCurrentTtf);
+  button.addEventListener("click", () => {
+    void downloadCurrentTtf();
+  });
   const status = document.createElement("p");
   status.id = "export-status";
   status.className = "note export-status";
-  status.textContent = "Validated TrueType export. OTF and WOFF2 are not implemented yet.";
+  status.textContent = "Validated TrueType export in a Web Worker. OTF and WOFF2 are not implemented yet.";
   panel.append(button, status);
 }
 
@@ -1115,9 +1119,11 @@ async function agentCall(
   }
   if (method === "import_font_base64") {
     const faceIndex = typeof params.face_index === "number" ? params.face_index : 0;
-    const opened = refreshSummary(
-      import_font(base64ToBytes(stringParam(params, "data")), faceIndex),
+    const imported = await importFontInWorker(
+      base64ToBytes(stringParam(params, "data")),
+      faceIndex,
     );
+    const opened = refreshSummary(load_project(imported.projectBytes));
     clearHistory();
     searchInput.value = "";
     refreshGlyphs("");
@@ -1161,7 +1167,7 @@ async function agentCall(
   }
   if (method === "export_font_base64") {
     const format = typeof params.format === "string" ? params.format.toLowerCase() : "ttf";
-    const bytes = export_current_font(format);
+    const bytes = await exportFontInWorker(encode_current_font(), format);
     return {
       format,
       filename: exportFilename(format),

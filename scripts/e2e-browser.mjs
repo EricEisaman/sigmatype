@@ -64,6 +64,46 @@ try {
     return window.SigmaTypeAgent.call("get_validation");
   });
   assertEqual(validation.issue_count, 0, "agent validation issue count");
+  const workerProof = await page.evaluate(async () => {
+    const exported = await window.SigmaTypeAgent.call("export_font_base64", {
+      format: "ttf",
+    });
+    const imported = await window.SigmaTypeAgent.call("import_font_base64", {
+      data: exported.data,
+      face_index: 0,
+    });
+    let importError = "";
+    try {
+      await window.SigmaTypeAgent.call("import_font_base64", {
+        data: "AAAA",
+        face_index: 0,
+      });
+    } catch (error) {
+      importError = String(error && error.message ? error.message : error);
+    }
+    const summary = await window.SigmaTypeAgent.call("get_font_summary");
+    await window.SigmaTypeAgent.call("reset_font");
+    return {
+      exportedFormat: exported.format,
+      exportedBytes: exported.byte_length,
+      importedFamily: imported.family,
+      importedGlyphs: imported.glyph_count,
+      importError,
+      summaryFamily: summary.family,
+      summaryGlyphs: summary.glyph_count,
+    };
+  });
+  assertEqual(workerProof.exportedFormat, "ttf", "worker export format");
+  if (!(workerProof.exportedBytes > 0)) {
+    throw new Error("worker export byte length was not positive");
+  }
+  assertEqual(workerProof.importedFamily, "Sigma Scholar", "worker import family");
+  assertEqual(workerProof.importedGlyphs, 2, "worker import glyph count");
+  if (!workerProof.importError) {
+    throw new Error("worker import error did not surface");
+  }
+  assertEqual(workerProof.summaryFamily, "Sigma Scholar", "summary after worker error");
+  assertEqual(workerProof.summaryGlyphs, 2, "glyph count after worker error");
   if (errors.length > 0) {
     throw new Error("browser errors: " + errors.join(" | "));
   }
@@ -76,4 +116,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log("e2e browser ok: WASM ready, family Sigma Scholar, glyphs 2, validation 0 issues");
+console.log("e2e browser ok: WASM ready, family Sigma Scholar, glyphs 2, validation 0 issues, worker export/import/error proof ok");
