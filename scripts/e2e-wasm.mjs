@@ -7,7 +7,9 @@ import {
   encode_default_font,
   export_extension,
   glyph_detail,
+  encode_current_font,
   import_font,
+  load_project,
   move_point,
   initSync,
   normalize_tag,
@@ -91,5 +93,32 @@ try {
 if (!moveError.includes("contour 999 does not exist")) {
   throw new Error("invalid move error missing: " + moveError);
 }
+
+const savedProject = encode_current_font();
+const loadedSummary = JSON.parse(load_project(savedProject));
+assertEqual(loadedSummary.glyph_count, 3, "loaded project glyph count");
+assertEqual(
+  JSON.parse(glyph_detail(added.id)).contours.at(0).points.at(0).x,
+  123,
+  "loaded project moved point x",
+);
+
+const badSchemaProject = savedProject.slice();
+badSchemaProject[4] = 99;
+badSchemaProject[5] = 0;
+let schemaError = "";
+try {
+  load_project(badSchemaProject);
+} catch (error) {
+  schemaError = String(error);
+}
+if (!schemaError.includes("unsupported project schema 99")) {
+  throw new Error("schema mismatch error missing: " + schemaError);
+}
+assertEqual(
+  JSON.parse(current_font_summary()).glyph_count,
+  3,
+  "schema mismatch keeps current font",
+);
 
 console.log("e2e wasm ok: version " + version() + ", project " + String(project.length) + " bytes");

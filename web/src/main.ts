@@ -5,6 +5,7 @@ import init, {
   encode_current_font,
   glyph_detail,
   import_font,
+  load_project,
   add_contour,
   add_ellipse,
   cut_contour,
@@ -73,6 +74,17 @@ interface SigmaTypeAgent {
   call(method: string, params?: Record<string, unknown>): Promise<unknown>;
 }
 
+interface ProjectRecord {
+  id: string;
+  name: string;
+  family: string;
+  style: string;
+  schemaVersion: number;
+  selectedGlyphId: number;
+  updatedAt: number;
+  bytes: Uint8Array;
+}
+
 declare global {
   interface Window {
     SigmaTypeAgent?: SigmaTypeAgent;
@@ -99,6 +111,7 @@ const searchInput = byId<HTMLInputElement>("glyph-search");
 const codepointInput = byId<HTMLInputElement>("new-codepoint");
 const glyphNameInput = byId<HTMLInputElement>("new-glyph-name");
 const cloneInput = byId<HTMLInputElement>("clone-selected");
+const projectNameInput = byId<HTMLInputElement>("project-name");
 
 let summary: FontSummary | null = null;
 let glyphs: Array<GlyphSummary> = new Array<GlyphSummary>();
@@ -754,6 +767,215 @@ function addGlyphFromForm(): void {
   }
 }
 
+const PROJECT_DB_NAME = "sigmatype-projects";
+const PROJECT_STORE_NAME = "projects";
+const SELECTED_PROJECT_KEY = "sigmatype:selectedProjectId";
+
+function projectRequest<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed"));
+  });
+}
+
+function projectTransactionDone(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB transaction failed"));
+    transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB transaction aborted"));
+  });
+}
+
+function openProjectDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(PROJECT_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(PROJECT_STORE_NAME)) {
+        db.createObjectStore(PROJECT_STORE_NAME, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("could not open IndexedDB"));
+  });
+}
+
+async function listProjectRecords(): Promise<Array<ProjectRecord>> {
+  const db = await openProjectDb();
+  try {
+    const transaction = db.transaction(PROJECT_STORE_NAME, "readonly");
+    const records = await projectRequest(
+      transaction.objectStore(PROJECT_STORE_NAME).getAll() as IDBRequest<Array<ProjectRecord>>,
+    );
+    return records.sort((a, b) => b.updatedAt - a.updatedAt);
+  } finally {
+    db.close();
+  }
+}
+
+async function getProjectRecord(id: string): Promise<ProjectRecord | null> {
+  const db = await openProjectDb();
+  try {
+    const transaction = db.transaction(PROJECT_STORE_NAME, "readonly");
+    const record = await projectRequest(
+      transaction.objectStore(PROJECT_STORE_NAME).get(id) as IDBRequest<ProjectRecord | undefined>,
+    );
+    return record ?? null;
+  } finally {
+    db.close();
+  }
+}
+
+async function putProjectRecord(record: ProjectRecord): Promise<void> {
+  const db = await openProjectDb();
+  try {
+    const transaction = db.transaction(PROJECT_STORE_NAME, "readwrite");
+    transaction.objectStore(PROJECT_STORE_NAME).put(record);
+    await projectTransactionDone(transaction);
+  } finally {
+    db.close();
+  }
+}
+
+async function deleteProjectRecord(id: string): Promise<void> {
+  const db = await openProjectDb();
+  try {
+    const transaction = db.transaction(PROJECT_STORE_NAME, "readwrite");
+    transaction.objectStore(PROJECT_STORE_NAME).delete(id);
+    await projectTransactionDone(transaction);
+  } finally {
+    db.close();
+  }
+}
+
+function projectIdFromName(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return slug || "project";
+}
+
+async function refreshProjectList(): Promise<Array<ProjectRecord>> {
+  const records = await listProjectRecords();
+  const list = byId<HTMLDivElement>("project-list");
+  const selectedProjectId = localStorage.getItem(SELECTED_PROJECT_KEY);
+  list.replaceChildren();
+  if (records.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "note";
+    empty.textContent = "No saved projects yet.";
+    list.append(empty);
+    return records;
+  }
+  for (const record of records) {
+    const row = document.createElement("div");
+    row.className = record.id === selectedProjectId ? "project-row active" : "project-row";
+    const loadButton = document.createElement("button");
+    loadButton.type = "button";
+    loadButton.className = "project-load";
+    const title = document.createElement("span");
+    title.textContent = record.name;
+    const meta = document.createElement("small");
+    meta.textContent = record.family + " " + record.style + " · schema "
+      + String(record.schemaVersion) + " · " + new Date(record.updatedAt).toLocaleString();
+    loadButton.append(title, meta);
+    loadButton.addEventListener("click", () => {
+      void loadProjectById(record.id).catch((error: unknown) => {
+        setText("project-status", errorMessage(error));
+      });
+    });
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "project-delete";
+    deleteButton.textContent = "Delete";
+    deleteButton.addEventListener("click", () => {
+      void deleteProjectById(record.id).catch((error: unknown) => {
+        setText("project-status", errorMessage(error));
+      });
+    });
+    row.append(loadButton, deleteButton);
+    list.append(row);
+  }
+  return records;
+}
+
+async function saveProject(nameOverride?: string): Promise<ProjectRecord> {
+  const current = summary ?? refreshSummary();
+  const name = (nameOverride ?? projectNameInput.value).trim()
+    || current.family + " working copy";
+  const record: ProjectRecord = {
+    id: projectIdFromName(name),
+    name,
+    family: current.family,
+    style: current.style,
+    schemaVersion: project_schema_version(),
+    selectedGlyphId: selectedId,
+    updatedAt: Date.now(),
+    bytes: encode_current_font(),
+  };
+  await putProjectRecord(record);
+  localStorage.setItem(SELECTED_PROJECT_KEY, record.id);
+  projectNameInput.value = record.name;
+  await refreshProjectList();
+  setText(
+    "project-status",
+    "Saved " + record.name + " (" + String(record.bytes.length) + " bytes, schema "
+      + String(record.schemaVersion) + "). Reload restores this project.",
+  );
+  return record;
+}
+
+async function loadProjectRecord(record: ProjectRecord): Promise<FontSummary> {
+  const supported = project_schema_version();
+  if (record.schemaVersion !== supported) {
+    throw new Error(
+      "Project " + record.name + " uses schema " + String(record.schemaVersion)
+        + ", but SigmaType supports schema " + String(supported)
+        + ". Project was not loaded or deleted.",
+    );
+  }
+  const loaded = refreshSummary(load_project(record.bytes));
+  clearHistory();
+  searchInput.value = "";
+  refreshGlyphs("");
+  const glyphId = Math.min(Math.max(record.selectedGlyphId, 0), Math.max(loaded.glyph_count - 1, 0));
+  selectGlyph(glyphId);
+  localStorage.setItem(SELECTED_PROJECT_KEY, record.id);
+  projectNameInput.value = record.name;
+  await refreshProjectList();
+  setText("import-status", "Loaded local project " + record.name + ".");
+  setText("project-status", "Loaded " + record.name + " from IndexedDB.");
+  return loaded;
+}
+
+async function loadProjectById(id: string): Promise<FontSummary> {
+  const record = await getProjectRecord(id);
+  if (!record) {
+    throw new Error("Saved project " + id + " was not found.");
+  }
+  return loadProjectRecord(record);
+}
+
+async function deleteProjectById(id: string): Promise<void> {
+  await deleteProjectRecord(id);
+  if (localStorage.getItem(SELECTED_PROJECT_KEY) === id) {
+    localStorage.removeItem(SELECTED_PROJECT_KEY);
+  }
+  await refreshProjectList();
+  setText("project-status", "Deleted saved project " + id + ". Current font was not changed.");
+}
+
+async function restoreSelectedProject(): Promise<void> {
+  await refreshProjectList();
+  const id = localStorage.getItem(SELECTED_PROJECT_KEY);
+  if (!id) {
+    return;
+  }
+  try {
+    await loadProjectById(id);
+  } catch (error) {
+    setText("project-status", errorMessage(error));
+  }
+}
+
 function resetSample(): void {
   refreshSummary(reset_font());
   clearHistory();
@@ -859,6 +1081,32 @@ async function agentCall(
   }
   if (method === "encode_project_base64") {
     return bytesToBase64(encode_current_font());
+  }
+  if (method === "list_projects") {
+    const records = await listProjectRecords();
+    return records.map((record) => ({
+      id: record.id,
+      name: record.name,
+      family: record.family,
+      style: record.style,
+      schema_version: record.schemaVersion,
+      selected_glyph_id: record.selectedGlyphId,
+      updated_at: record.updatedAt,
+      byte_length: record.bytes.length,
+    }));
+  }
+  if (method === "save_project") {
+    const name = typeof params.name === "string" ? params.name : undefined;
+    const record = await saveProject(name);
+    return { id: record.id, name: record.name, byte_length: record.bytes.length };
+  }
+  if (method === "load_project") {
+    return loadProjectById(stringParam(params, "id"));
+  }
+  if (method === "delete_project") {
+    const id = stringParam(params, "id");
+    await deleteProjectById(id);
+    return { deleted: id };
   }
   if (method === "reset_font") {
     resetSample();
@@ -2378,6 +2626,11 @@ searchInput.addEventListener("input", () => {
 });
 byId<HTMLButtonElement>("add-glyph").addEventListener("click", addGlyphFromForm);
 byId<HTMLButtonElement>("reset-font").addEventListener("click", resetSample);
+byId<HTMLButtonElement>("save-project").addEventListener("click", () => {
+  void saveProject().catch((error: unknown) => {
+    setText("project-status", errorMessage(error));
+  });
+});
 
 async function loadWasm(): Promise<void> {
   try {
@@ -2385,6 +2638,7 @@ async function loadWasm(): Promise<void> {
     refreshSummary();
     refreshGlyphs("");
     selectGlyph(1);
+    await restoreSelectedProject();
     setText("wasm-status", "WASM ready");
   } catch (error) {
     setText("wasm-status", "WASM failed");

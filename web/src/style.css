@@ -514,3 +514,50 @@ input[type="file"] {
   font-size: 12px;
   padding: 6px 12px;
 }
+
+
+.project-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.project-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.project-load,
+.project-delete {
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.project-load {
+  display: grid;
+  gap: 2px;
+  padding: 9px 11px;
+  text-align: left;
+}
+
+.project-load small {
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.project-row.active .project-load {
+  border-color: rgba(34, 211, 238, 0.72);
+  background: rgba(8, 47, 73, 0.72);
+}
+
+.project-delete {
+  padding: 0 10px;
+  color: #fecaca;
+}

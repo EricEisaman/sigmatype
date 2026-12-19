@@ -467,6 +467,21 @@ pub fn encode_current_font() -> Vec<u8> {
     with_font(|font| sigma_codec::encode_font(font).expect("encode current font"))
 }
 
+#[wasm_bindgen]
+pub fn load_project(bytes: &[u8]) -> Result<String, JsValue> {
+    let font =
+        sigma_codec::decode_font(bytes).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let summary = to_json(&font_summary(
+        &font,
+        "IndexedDB project".to_string(),
+        Vec::new(),
+    ));
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    CURRENT_SOURCE.with(|cell| *cell.borrow_mut() = "IndexedDB project".to_string());
+    CURRENT_WARNINGS.with(|cell| cell.borrow_mut().clear());
+    Ok(summary)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
