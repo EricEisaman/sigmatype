@@ -256,6 +256,130 @@ try {
   if (!resetSelected.includes("Sigma") || !resetSelected.includes("U+03A3")) {
     throw new Error("reset selected glyph missing Sigma: " + resetSelected);
   }
+  const assertSelectorIncludes = async (selector, needle, label) => {
+    const value = await text(page, selector);
+    if (!value.includes(needle)) {
+      throw new Error(label + " missing " + needle + ": " + value);
+    }
+    return value;
+  };
+  await clickTab("Delta");
+  const deltaBox = await page.locator(".delta-controls").boundingBox();
+  if (!deltaBox || deltaBox.height <= 0) {
+    throw new Error("Delta panel not visible");
+  }
+  await assertSelectorIncludes(".delta-status", "Regular", "delta initial master");
+  await assertSelectorIncludes(".delta-status", "Delta layers 0/0", "delta initial layers");
+  await assertSelectorIncludes(".delta-stack-list", "No Delta layers", "delta initial list");
+  await page.selectOption(".delta-kind", "condense");
+  await assertHintIncludes("Delta kind Condense defaults loaded", "delta condense defaults");
+  await page.click(".delta-add-layer");
+  await assertHintIncludes("Delta layer added", "delta add layer");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta added layers");
+  await assertSelectorIncludes(".delta-status", "preview on", "delta preview on");
+  await assertSelectorIncludes(".delta-status", "vertical stem", "delta vertical stem");
+  await assertSelectorIncludes(".delta-status", "horizontal stem", "delta horizontal stem");
+  await assertSelectorIncludes(".delta-stack-list", "Condense", "delta stack condense");
+
+  await page.uncheck(".delta-preview");
+  await assertHintIncludes("Delta preview off", "delta preview off hint");
+  await assertSelectorIncludes(".delta-status", "preview off", "delta preview off status");
+  await page.check(".delta-preview");
+  await assertHintIncludes("Delta preview on", "delta preview on hint");
+  await assertSelectorIncludes(".delta-status", "preview on", "delta preview on status");
+  await clickTab("Tools");
+  await page.click('.tool-button[data-tool="edit"]');
+  await assertHintIncludes("Delta preview off; stack preserved. Edit:", "delta edit tool preview recovery");
+  await assertSelectorIncludes(".delta-status", "preview off", "delta edit tool preview off status");
+  await clickTab("Delta");
+  await page.check(".delta-preview");
+  await assertSelectorIncludes(".delta-status", "preview on", "delta preview restored for ellipse");
+  await clickTab("Tools");
+  await page.click('.tool-button[data-tool="ellipse"]');
+  await assertHintIncludes("Delta preview off; stack preserved. Ellipse:", "delta ellipse tool preview recovery");
+  await dragCanvas(0.08, 0.18, 0.24, 0.42);
+  await assertHintIncludes("Ellipse contour added", "delta ellipse after preview recovery");
+  await clickTab("Delta");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta stack preserved after ellipse");
+  await assertSelectorIncludes(".delta-status", "preview off", "delta ellipse preview off status");
+  await page.check(".delta-preview");
+  await assertSelectorIncludes(".delta-status", "preview on", "delta preview restored after ellipse");
+  await page.selectOption(".delta-kind", "optical_oblique");
+  await assertHintIncludes("defaults loaded", "delta optical defaults");
+  await page.click(".delta-update");
+  await assertHintIncludes("Delta layer updated", "delta update layer");
+  await assertSelectorIncludes(".delta-stack-list", "Optical oblique", "delta stack optical");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta optical layers");
+  await page.click(".delta-layer-toggle");
+  await assertHintIncludes("disabled", "delta toggle off hint");
+  await assertSelectorIncludes(".delta-status", "Delta layers 0/1", "delta toggle off status");
+  await page.click(".delta-layer-toggle");
+  await assertHintIncludes("enabled", "delta toggle on hint");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta toggle on status");
+
+  await page.fill(".delta-copy-glyph", "0");
+  await page.click(".delta-copy-to");
+  await assertHintIncludes("Delta stack copied to glyph 0", "delta copy to hint");
+  await assertSelectorIncludes("#selected-glyph-info", ".notdef", "delta copy to selected");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta copy to layers");
+  await assertSelectorIncludes(".delta-stack-list", "Optical oblique", "delta copy to list");
+  await page.click(".delta-revert");
+  await assertHintIncludes("Delta reverted", "delta target revert hint");
+  await assertSelectorIncludes(".delta-status", "Delta layers 0/0", "delta target revert layers");
+  await page.fill(".delta-copy-glyph", "1");
+  await page.click(".delta-copy-from");
+  await assertHintIncludes("Delta stack copied from glyph 1", "delta copy from hint");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta copy from layers");
+  await page.click(".delta-apply");
+  await assertHintIncludes("Delta applied", "delta apply hint");
+  await assertSelectorIncludes(".delta-status", "Delta layers 0/0", "delta apply layers");
+  await assertSelectorIncludes(".delta-stack-list", "No Delta layers", "delta apply list");
+
+  await page.fill("#glyph-search", "U+03A3");
+  await page.waitForFunction(() => {
+    return Array.from(document.querySelectorAll(".glyph-button"))
+      .some((button) => button.textContent.includes("Sigma")
+        && button.textContent.includes("U+03A3"));
+  }, null, { timeout: 30000 });
+  await page.evaluate(() => {
+    const button = Array.from(document.querySelectorAll(".glyph-button"))
+      .find((candidate) => candidate.textContent.includes("Sigma")
+        && candidate.textContent.includes("U+03A3"));
+    if (!button) {
+      throw new Error("Delta Sigma glyph button missing");
+    }
+    button.click();
+  });
+  await assertSelectorIncludes("#selected-glyph-info", "Sigma", "delta reselect Sigma");
+  await assertSelectorIncludes(".delta-status", "Regular", "delta Sigma Regular status");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta Sigma Regular layers");
+  await assertSelectorIncludes(".delta-stack-list", "Optical oblique", "delta Sigma optical list");
+
+  await page.fill(".delta-new-master", "Expanded");
+  await page.click(".delta-add-master");
+  await assertHintIncludes("Master Expanded added and active", "delta add master hint");
+  await assertSelectorIncludes(".delta-status", "Expanded", "delta expanded status");
+  await assertSelectorIncludes(".delta-status", "Delta layers 0/0", "delta expanded empty stack");
+  await assertSelectorIncludes(".delta-stack-list", "No Delta layers", "delta expanded empty list");
+  await page.selectOption(".delta-kind", "expand");
+  await assertHintIncludes("defaults loaded", "delta expand defaults");
+  await page.click(".delta-add-layer");
+  await assertHintIncludes("Delta layer added", "delta expand add");
+  await assertSelectorIncludes(".delta-status", "Expanded", "delta expand master status");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta expand layers");
+  await assertSelectorIncludes(".delta-stack-list", "Expand", "delta expand list");
+
+  await page.selectOption(".delta-master", "0");
+  await assertHintIncludes("Active master Regular", "delta switch Regular hint");
+  await assertSelectorIncludes(".delta-status", "Regular", "delta Regular status again");
+  await assertSelectorIncludes(".delta-status", "Delta layers 1/1", "delta Regular layers again");
+  await assertSelectorIncludes(".delta-stack-list", "Optical oblique", "delta Regular optical again");
+  await page.click(".delta-revert");
+  await assertHintIncludes("Delta reverted", "delta final revert hint");
+  await assertSelectorIncludes(".delta-status", "Delta layers 0/0", "delta final revert layers");
+  await assertSelectorIncludes(".delta-stack-list", "No Delta layers", "delta final revert list");
+  assertEqual(await text(page, "#validation-count"), "0 issues", "delta validation count");
+
   const workerProof = await page.evaluate(async () => {
     const exported = await window.SigmaTypeAgent.call("export_font_base64", {
       format: "ttf",

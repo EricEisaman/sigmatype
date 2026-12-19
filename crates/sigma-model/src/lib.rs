@@ -1,12 +1,18 @@
 //! SigmaType sigma-model: Font, glyph, contour, anchor, kerning, tags, commands, and undo.
 
 use serde::{Deserialize, Serialize};
+pub use sigma_geom::delta::{DeltaKind, DeltaLayer, StemMeasurements};
+use sigma_geom::delta::{apply_delta_stack, measure_stems};
 use sigma_geom::{Contour, Point, PointKind};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct GlyphId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MasterId(pub u32);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutlineKind {
@@ -59,6 +65,41 @@ pub struct Component {
     pub scale_y: f64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Master {
+    pub id: MasterId,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeltaStack {
+    pub master: MasterId,
+    pub layers: Vec<DeltaLayer>,
+    pub preview_enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeltaHistoryAction {
+    AddLayer { layer_id: u64 },
+    UpdateLayer { layer_id: u64 },
+    ToggleLayer { layer_id: u64, enabled: bool },
+    RemoveLayer { layer_id: u64 },
+    SetPreview { enabled: bool },
+    CopyFrom { source: GlyphId },
+    Revert,
+    Apply,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeltaHistoryEntry {
+    pub sequence: u64,
+    pub master: MasterId,
+    pub action: DeltaHistoryAction,
+    pub layers: Vec<DeltaLayer>,
+    pub stem_before: StemMeasurements,
+    pub stem_after: StemMeasurements,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Glyph {
     pub name: String,
@@ -68,6 +109,8 @@ pub struct Glyph {
     pub contours: Vec<Contour>,
     pub components: Vec<Component>,
     pub anchors: Vec<Anchor>,
+    pub delta_stacks: Vec<DeltaStack>,
+    pub delta_history: Vec<DeltaHistoryEntry>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +162,10 @@ pub struct Font {
     pub features: Vec<Feature>,
     pub tags: Vec<String>,
     pub outline_kind: OutlineKind,
+    pub masters: Vec<Master>,
+    pub active_master: MasterId,
+    pub next_delta_layer_id: u64,
+    pub next_delta_history_sequence: u64,
 }
 
 impl Font {
@@ -148,12 +195,21 @@ impl Font {
                 )],
                 components: Vec::new(),
                 anchors: Vec::new(),
+                delta_stacks: Vec::new(),
+                delta_history: Vec::new(),
             }],
             cmap: BTreeMap::new(),
             kerning: Kerning::default(),
             features: Vec::new(),
             tags: Vec::new(),
             outline_kind: OutlineKind::Cubic,
+            masters: vec![Master {
+                id: MasterId(0),
+                name: "Regular".to_string(),
+            }],
+            active_master: MasterId(0),
+            next_delta_layer_id: 1,
+            next_delta_history_sequence: 1,
         }
     }
 
@@ -175,6 +231,8 @@ impl Font {
             contours: Vec::new(),
             components: Vec::new(),
             anchors: Vec::new(),
+            delta_stacks: Vec::new(),
+            delta_history: Vec::new(),
         });
         id
     }
@@ -215,6 +273,8 @@ impl Font {
                 contours: source.contours,
                 components: source.components,
                 anchors: source.anchors,
+                delta_stacks: source.delta_stacks,
+                delta_history: source.delta_history,
             }
         } else {
             Glyph {
@@ -225,6 +285,8 @@ impl Font {
                 contours: Vec::new(),
                 components: Vec::new(),
                 anchors: Vec::new(),
+                delta_stacks: Vec::new(),
+                delta_history: Vec::new(),
             }
         };
         self.cmap.insert(codepoint, id);
@@ -650,6 +712,606 @@ impl Font {
         Ok(selected)
     }
 
+    pub fn add_master(&mut self, name: impl Into<String>) -> Result<MasterId, String> {
+        let name = name.into();
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("master name is required".to_string());
+        }
+        if self
+            .masters
+            .iter()
+            .any(|master| master.name.eq_ignore_ascii_case(trimmed))
+        {
+            return Err(format!("master {} already exists", trimmed));
+        }
+        let next = self
+            .masters
+            .iter()
+            .map(|master| master.id.0)
+            .max()
+            .map_or(0, |value| value + 1);
+        let id = MasterId(next);
+        self.masters.push(Master {
+            id,
+            name: trimmed.to_string(),
+        });
+        Ok(id)
+    }
+
+    pub fn set_active_master(&mut self, master: MasterId) -> Result<(), String> {
+        self.ensure_master(master)?;
+        self.active_master = master;
+        Ok(())
+    }
+
+    fn ensure_master(&self, master: MasterId) -> Result<(), String> {
+        if self.masters.iter().any(|candidate| candidate.id == master) {
+            Ok(())
+        } else {
+            Err(format!("master {} does not exist", master.0))
+        }
+    }
+
+    fn glyph_ref(&self, glyph: GlyphId) -> Result<&Glyph, String> {
+        self.glyphs
+            .get(glyph.0 as usize)
+            .ok_or_else(|| format!("glyph {} does not exist", glyph.0))
+    }
+
+    fn glyph_mut(&mut self, glyph: GlyphId) -> Result<&mut Glyph, String> {
+        self.glyphs
+            .get_mut(glyph.0 as usize)
+            .ok_or_else(|| format!("glyph {} does not exist", glyph.0))
+    }
+
+    pub fn delta_stack(&self, glyph: GlyphId, master: MasterId) -> Option<&DeltaStack> {
+        self.glyphs
+            .get(glyph.0 as usize)?
+            .delta_stacks
+            .iter()
+            .find(|stack| stack.master == master)
+    }
+
+    fn ensure_delta_stack(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+    ) -> Result<&mut DeltaStack, String> {
+        self.ensure_master(master)?;
+        let glyph = self.glyph_mut(glyph)?;
+        if let Some(position) = glyph
+            .delta_stacks
+            .iter()
+            .position(|stack| stack.master == master)
+        {
+            return Ok(&mut glyph.delta_stacks[position]);
+        }
+        glyph.delta_stacks.push(DeltaStack {
+            master,
+            layers: Vec::new(),
+            preview_enabled: true,
+        });
+        Ok(glyph
+            .delta_stacks
+            .last_mut()
+            .expect("delta stack was just inserted"))
+    }
+
+    fn record_delta_history(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+        action: DeltaHistoryAction,
+        layers: Vec<DeltaLayer>,
+        stem_before: StemMeasurements,
+        stem_after: StemMeasurements,
+    ) -> Result<(), String> {
+        let sequence = self.next_delta_history_sequence;
+        self.next_delta_history_sequence += 1;
+        self.glyph_mut(glyph)?
+            .delta_history
+            .push(DeltaHistoryEntry {
+                sequence,
+                master,
+                action,
+                layers,
+                stem_before,
+                stem_after,
+            });
+        Ok(())
+    }
+
+    fn resolved_contours(
+        &self,
+        index: usize,
+        master: Option<MasterId>,
+        depth: usize,
+        visiting: &mut Vec<usize>,
+    ) -> Result<Vec<Contour>, String> {
+        if depth > 8 {
+            return Err("component nesting exceeds depth 8".to_string());
+        }
+        if visiting.contains(&index) {
+            return Err(format!("component cycle detected at glyph index {index}"));
+        }
+        let glyph = self
+            .glyphs
+            .get(index)
+            .ok_or_else(|| format!("component glyph index {index} does not exist"))?;
+        visiting.push(index);
+        let mut result = glyph.contours.clone();
+        for component in &glyph.components {
+            if !component.dx.is_finite()
+                || !component.dy.is_finite()
+                || !component.scale_x.is_finite()
+                || !component.scale_y.is_finite()
+                || component.scale_x == 0.0
+                || component.scale_y == 0.0
+            {
+                visiting.pop();
+                return Err(format!(
+                    "glyph {} has an invalid component transform",
+                    glyph.name
+                ));
+            }
+            let sub_contours =
+                self.resolved_contours(component.glyph.0 as usize, master, depth + 1, visiting)?;
+            for mut contour in sub_contours {
+                for point in &mut contour.points {
+                    point.x = point.x * component.scale_x + component.dx;
+                    point.y = point.y * component.scale_y + component.dy;
+                }
+                result.push(contour);
+            }
+        }
+        visiting.pop();
+        if let Some(master) = master
+            && let Some(stack) = glyph
+                .delta_stacks
+                .iter()
+                .find(|stack| stack.master == master)
+        {
+            result = apply_delta_stack(&result, &stack.layers)?;
+        }
+        Ok(result)
+    }
+
+    pub fn source_contours(&self, glyph: GlyphId) -> Result<Vec<Contour>, String> {
+        self.glyph_ref(glyph)?;
+        self.resolved_contours(glyph.0 as usize, None, 0, &mut Vec::new())
+    }
+
+    pub fn transformed_contours(
+        &self,
+        glyph: GlyphId,
+        master: MasterId,
+    ) -> Result<Vec<Contour>, String> {
+        self.ensure_master(master)?;
+        self.glyph_ref(glyph)?;
+        self.resolved_contours(glyph.0 as usize, Some(master), 0, &mut Vec::new())
+    }
+
+    pub fn delta_stem_measurements(
+        &self,
+        glyph: GlyphId,
+        master: MasterId,
+    ) -> Result<(StemMeasurements, StemMeasurements), String> {
+        Ok((
+            measure_stems(&self.source_contours(glyph)?),
+            measure_stems(&self.transformed_contours(glyph, master)?),
+        ))
+    }
+
+    pub fn add_delta_layer(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+        mut layer: DeltaLayer,
+    ) -> Result<u64, String> {
+        self.ensure_master(master)?;
+        self.glyph_ref(glyph)?;
+        let stem_before = measure_stems(&self.source_contours(glyph)?);
+        layer.id = self.next_delta_layer_id;
+        layer.validate()?;
+        {
+            let stack = self.ensure_delta_stack(glyph, master)?;
+            stack.preview_enabled = true;
+            stack.layers.push(layer);
+        }
+        let transformed = match self.transformed_contours(glyph, master) {
+            Ok(value) => value,
+            Err(error) => {
+                if let Ok(stack) = self.ensure_delta_stack(glyph, master) {
+                    stack.layers.retain(|candidate| candidate.id != layer.id);
+                }
+                return Err(error);
+            }
+        };
+        self.next_delta_layer_id += 1;
+        let layers = self
+            .delta_stack(glyph, master)
+            .map(|stack| stack.layers.clone())
+            .unwrap_or_default();
+        self.record_delta_history(
+            glyph,
+            master,
+            DeltaHistoryAction::AddLayer { layer_id: layer.id },
+            layers,
+            stem_before,
+            measure_stems(&transformed),
+        )?;
+        Ok(layer.id)
+    }
+
+    fn replace_delta_layer(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+        layer: DeltaLayer,
+        action: DeltaHistoryAction,
+    ) -> Result<(), String> {
+        self.ensure_master(master)?;
+        self.glyph_ref(glyph)?;
+        layer.validate()?;
+        let stem_before = measure_stems(&self.source_contours(glyph)?);
+        let old = {
+            let stack = self.ensure_delta_stack(glyph, master)?;
+            let Some(existing) = stack
+                .layers
+                .iter_mut()
+                .find(|candidate| candidate.id == layer.id)
+            else {
+                return Err(format!("delta layer {} does not exist", layer.id));
+            };
+            let old = *existing;
+            *existing = layer;
+            stack.preview_enabled = true;
+            old
+        };
+        let transformed = match self.transformed_contours(glyph, master) {
+            Ok(value) => value,
+            Err(error) => {
+                if let Ok(stack) = self.ensure_delta_stack(glyph, master)
+                    && let Some(existing) = stack
+                        .layers
+                        .iter_mut()
+                        .find(|candidate| candidate.id == layer.id)
+                {
+                    *existing = old;
+                }
+                return Err(error);
+            }
+        };
+        let layers = self
+            .delta_stack(glyph, master)
+            .map(|stack| stack.layers.clone())
+            .unwrap_or_default();
+        self.record_delta_history(
+            glyph,
+            master,
+            action,
+            layers,
+            stem_before,
+            measure_stems(&transformed),
+        )
+    }
+
+    pub fn update_delta_layer(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+        layer: DeltaLayer,
+    ) -> Result<(), String> {
+        self.replace_delta_layer(
+            glyph,
+            master,
+            layer,
+            DeltaHistoryAction::UpdateLayer { layer_id: layer.id },
+        )
+    }
+
+    pub fn set_delta_layer_enabled(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+        layer_id: u64,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let mut layer = self
+            .delta_stack(glyph, master)
+            .and_then(|stack| stack.layers.iter().find(|layer| layer.id == layer_id))
+            .copied()
+            .ok_or_else(|| format!("delta layer {} does not exist", layer_id))?;
+        layer.enabled = enabled;
+        self.replace_delta_layer(
+            glyph,
+            master,
+            layer,
+            DeltaHistoryAction::ToggleLayer { layer_id, enabled },
+        )
+    }
+
+    pub fn remove_delta_layer(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+        layer_id: u64,
+    ) -> Result<DeltaLayer, String> {
+        self.ensure_master(master)?;
+        self.glyph_ref(glyph)?;
+        let stem_before = measure_stems(&self.source_contours(glyph)?);
+        let removed = {
+            let stack = self.ensure_delta_stack(glyph, master)?;
+            let Some(position) = stack.layers.iter().position(|layer| layer.id == layer_id) else {
+                return Err(format!("delta layer {} does not exist", layer_id));
+            };
+            stack.layers.remove(position)
+        };
+        let transformed = self.transformed_contours(glyph, master)?;
+        let layers = self
+            .delta_stack(glyph, master)
+            .map(|stack| stack.layers.clone())
+            .unwrap_or_default();
+        self.record_delta_history(
+            glyph,
+            master,
+            DeltaHistoryAction::RemoveLayer { layer_id },
+            layers,
+            stem_before,
+            measure_stems(&transformed),
+        )?;
+        Ok(removed)
+    }
+
+    pub fn set_delta_preview(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+        enabled: bool,
+    ) -> Result<(), String> {
+        self.ensure_master(master)?;
+        self.glyph_ref(glyph)?;
+        let (stem_before, stem_after) = self.delta_stem_measurements(glyph, master)?;
+        let layers = {
+            let stack = self.ensure_delta_stack(glyph, master)?;
+            stack.preview_enabled = enabled;
+            stack.layers.clone()
+        };
+        self.record_delta_history(
+            glyph,
+            master,
+            DeltaHistoryAction::SetPreview { enabled },
+            layers,
+            stem_before,
+            stem_after,
+        )
+    }
+
+    pub fn copy_delta_stack(
+        &mut self,
+        source_glyph: GlyphId,
+        target_glyph: GlyphId,
+        master: MasterId,
+    ) -> Result<usize, String> {
+        if source_glyph == target_glyph {
+            return Err("choose a different glyph for Delta copy".to_string());
+        }
+        self.ensure_master(master)?;
+        self.glyph_ref(source_glyph)?;
+        self.glyph_ref(target_glyph)?;
+        let stem_before = measure_stems(&self.source_contours(target_glyph)?);
+        let mut prepared = self
+            .delta_stack(source_glyph, master)
+            .map(|stack| stack.layers.clone())
+            .unwrap_or_default();
+        let start_id = self.next_delta_layer_id;
+        for (offset, layer) in prepared.iter_mut().enumerate() {
+            layer.id = start_id + u64::try_from(offset).expect("layer count exceeds u64");
+            layer.validate()?;
+        }
+        let copied_count = prepared.len();
+        let old_stack = self.delta_stack(target_glyph, master).cloned();
+        {
+            let stack = self.ensure_delta_stack(target_glyph, master)?;
+            stack.layers = prepared;
+            stack.preview_enabled = true;
+        }
+        let transformed = match self.transformed_contours(target_glyph, master) {
+            Ok(value) => value,
+            Err(error) => {
+                let glyph = self.glyph_mut(target_glyph)?;
+                if let Some(old_stack) = old_stack {
+                    if let Some(stack) = glyph
+                        .delta_stacks
+                        .iter_mut()
+                        .find(|stack| stack.master == master)
+                    {
+                        *stack = old_stack;
+                    }
+                } else {
+                    glyph.delta_stacks.retain(|stack| stack.master != master);
+                }
+                return Err(error);
+            }
+        };
+        self.next_delta_layer_id =
+            start_id + u64::try_from(copied_count).expect("layer count exceeds u64");
+        let layers = self
+            .delta_stack(target_glyph, master)
+            .map(|stack| stack.layers.clone())
+            .unwrap_or_default();
+        self.record_delta_history(
+            target_glyph,
+            master,
+            DeltaHistoryAction::CopyFrom {
+                source: source_glyph,
+            },
+            layers,
+            stem_before,
+            measure_stems(&transformed),
+        )?;
+        Ok(copied_count)
+    }
+
+    pub fn revert_delta_stack(
+        &mut self,
+        glyph: GlyphId,
+        master: MasterId,
+    ) -> Result<usize, String> {
+        self.ensure_master(master)?;
+        self.glyph_ref(glyph)?;
+        let snapshot = self
+            .delta_stack(glyph, master)
+            .map(|stack| stack.layers.clone())
+            .unwrap_or_default();
+        if snapshot.is_empty() {
+            return Ok(0);
+        }
+        let stem_before = measure_stems(&self.transformed_contours(glyph, master)?);
+        let stem_after = measure_stems(&self.source_contours(glyph)?);
+        {
+            let stack = self.ensure_delta_stack(glyph, master)?;
+            stack.layers.clear();
+            stack.preview_enabled = true;
+        }
+        self.record_delta_history(
+            glyph,
+            master,
+            DeltaHistoryAction::Revert,
+            snapshot.clone(),
+            stem_before,
+            stem_after,
+        )?;
+        Ok(snapshot.len())
+    }
+
+    pub fn bake_delta_stack(&mut self, glyph: GlyphId, master: MasterId) -> Result<usize, String> {
+        self.ensure_master(master)?;
+        self.glyph_ref(glyph)?;
+        let snapshot = self
+            .delta_stack(glyph, master)
+            .map(|stack| stack.layers.clone())
+            .unwrap_or_default();
+        if snapshot.is_empty() {
+            return Ok(0);
+        }
+        let stem_before = measure_stems(&self.source_contours(glyph)?);
+        let transformed = self.transformed_contours(glyph, master)?;
+        let stem_after = measure_stems(&transformed);
+        {
+            let glyph = self.glyph_mut(glyph)?;
+            glyph.contours = transformed;
+            glyph.components.clear();
+        }
+        {
+            let stack = self.ensure_delta_stack(glyph, master)?;
+            stack.layers.clear();
+            stack.preview_enabled = true;
+        }
+        self.record_delta_history(
+            glyph,
+            master,
+            DeltaHistoryAction::Apply,
+            snapshot.clone(),
+            stem_before,
+            stem_after,
+        )?;
+        Ok(snapshot.len())
+    }
+
+    pub fn validate_delta_state(&self) -> Result<(), String> {
+        if self.masters.is_empty() {
+            return Err("font has no masters".to_string());
+        }
+        if self.next_delta_layer_id == 0 || self.next_delta_history_sequence == 0 {
+            return Err("delta id counters must start at 1".to_string());
+        }
+        let mut master_ids = Vec::new();
+        let mut master_names = Vec::new();
+        for master in &self.masters {
+            if master.name.trim().is_empty() {
+                return Err(format!("master {} has no name", master.id.0));
+            }
+            if master_ids.contains(&master.id) {
+                return Err(format!("duplicate master id {}", master.id.0));
+            }
+            let normalized = master.name.to_ascii_lowercase();
+            if master_names.contains(&normalized) {
+                return Err(format!("duplicate master name {}", master.name));
+            }
+            master_ids.push(master.id);
+            master_names.push(normalized);
+        }
+        if !master_ids.contains(&self.active_master) {
+            return Err(format!(
+                "active master {} does not exist",
+                self.active_master.0
+            ));
+        }
+        for glyph in &self.glyphs {
+            let mut stack_masters = Vec::new();
+            for stack in &glyph.delta_stacks {
+                if !master_ids.contains(&stack.master) {
+                    return Err(format!(
+                        "glyph {} has a delta stack for missing master {}",
+                        glyph.name, stack.master.0
+                    ));
+                }
+                if stack_masters.contains(&stack.master) {
+                    return Err(format!(
+                        "glyph {} has duplicate delta stacks for master {}",
+                        glyph.name, stack.master.0
+                    ));
+                }
+                stack_masters.push(stack.master);
+                let mut layer_ids = Vec::new();
+                for layer in &stack.layers {
+                    layer.validate()?;
+                    if layer.id == 0 || layer.id >= self.next_delta_layer_id {
+                        return Err(format!(
+                            "glyph {} has delta layer id {} outside the allocated range",
+                            glyph.name, layer.id
+                        ));
+                    }
+                    if layer_ids.contains(&layer.id) {
+                        return Err(format!(
+                            "glyph {} has duplicate delta layer id {}",
+                            glyph.name, layer.id
+                        ));
+                    }
+                    layer_ids.push(layer.id);
+                }
+            }
+            let mut sequences = Vec::new();
+            for entry in &glyph.delta_history {
+                if !master_ids.contains(&entry.master) {
+                    return Err(format!(
+                        "glyph {} has delta history for missing master {}",
+                        glyph.name, entry.master.0
+                    ));
+                }
+                if entry.sequence == 0 || entry.sequence >= self.next_delta_history_sequence {
+                    return Err(format!(
+                        "glyph {} has delta history sequence {} outside the allocated range",
+                        glyph.name, entry.sequence
+                    ));
+                }
+                if sequences.contains(&entry.sequence) {
+                    return Err(format!(
+                        "glyph {} has duplicate delta history sequence {}",
+                        glyph.name, entry.sequence
+                    ));
+                }
+                sequences.push(entry.sequence);
+                for layer in &entry.layers {
+                    layer.validate()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn glyph_for_codepoint(&self, codepoint: u32) -> Option<&Glyph> {
         let id = self.cmap.get(&codepoint)?;
         self.glyphs.get(id.0 as usize)
@@ -680,5 +1342,118 @@ mod tests {
         assert_eq!(font.glyphs[small_sigma.0 as usize].advance, 700);
         assert_eq!(font.glyph_for_codepoint(0x03C3).unwrap().name, "sigma");
         assert!(font.extend_glyph("again", 0x03C3, None).is_err());
+    }
+
+    #[test]
+    fn delta_stack_is_per_glyph_and_master_with_history() {
+        fn bounds_width(contours: &[Contour]) -> f64 {
+            let mut x_min = f64::INFINITY;
+            let mut x_max = f64::NEG_INFINITY;
+            for contour in contours {
+                for point in &contour.points {
+                    x_min = x_min.min(point.x);
+                    x_max = x_max.max(point.x);
+                }
+            }
+            x_max - x_min
+        }
+
+        let mut font = Font::new("Sigma Scholar");
+        let sigma = font.add_glyph("Sigma", Vec::from([931]), 700);
+        let bold = font.add_master("Bold").expect("add master");
+        assert_eq!(bold, MasterId(1));
+        assert!(font.add_master("bold").is_err());
+        let source = font.source_contours(GlyphId(0)).expect("source contours");
+
+        let mut condense = DeltaLayer::new(0, DeltaKind::Condense);
+        condense.scale_x = 0.8;
+        condense.stem_compensation = 0.0;
+        let layer_id = font
+            .add_delta_layer(GlyphId(0), MasterId(0), condense)
+            .expect("add condense");
+        assert_eq!(layer_id, 1);
+        assert_eq!(font.source_contours(GlyphId(0)).expect("source"), source);
+        assert!(
+            (bounds_width(
+                &font
+                    .transformed_contours(GlyphId(0), MasterId(0))
+                    .expect("regular transformed")
+            ) - 320.0)
+                .abs()
+                < 1.0
+        );
+
+        let mut expand = DeltaLayer::new(0, DeltaKind::Expand);
+        expand.scale_x = 1.25;
+        expand.stem_compensation = 0.0;
+        font.add_delta_layer(GlyphId(0), bold, expand)
+            .expect("add expand");
+        assert!(
+            (bounds_width(
+                &font
+                    .transformed_contours(GlyphId(0), bold)
+                    .expect("bold transformed")
+            ) - 500.0)
+                .abs()
+                < 1.0
+        );
+        assert_eq!(font.glyphs[0].delta_history.len(), 2);
+
+        assert_eq!(
+            font.copy_delta_stack(GlyphId(0), sigma, MasterId(0))
+                .expect("copy stack"),
+            1
+        );
+        let copied_id = font
+            .delta_stack(sigma, MasterId(0))
+            .expect("copied stack")
+            .layers[0]
+            .id;
+        assert_ne!(copied_id, layer_id);
+        assert_eq!(font.glyphs[sigma.0 as usize].delta_history.len(), 1);
+
+        assert_eq!(
+            font.revert_delta_stack(GlyphId(0), MasterId(0))
+                .expect("revert regular"),
+            1
+        );
+        assert_eq!(
+            font.transformed_contours(GlyphId(0), MasterId(0))
+                .expect("reverted transformed"),
+            source
+        );
+
+        assert_eq!(
+            font.bake_delta_stack(GlyphId(0), bold).expect("bake bold"),
+            1
+        );
+        assert!(
+            (bounds_width(&font.source_contours(GlyphId(0)).expect("baked source")) - 500.0).abs()
+                < 1.0
+        );
+        assert!(
+            font.delta_stack(GlyphId(0), bold)
+                .expect("bold stack")
+                .layers
+                .is_empty()
+        );
+        assert!(matches!(
+            font.glyphs[0]
+                .delta_history
+                .last()
+                .map(|entry| &entry.action),
+            Some(DeltaHistoryAction::Apply)
+        ));
+        font.validate_delta_state().expect("valid delta state");
+    }
+
+    #[test]
+    fn validate_delta_state_rejects_duplicate_master() {
+        let mut font = Font::new("Sigma Scholar");
+        font.masters.push(Master {
+            id: MasterId(0),
+            name: "Other".to_string(),
+        });
+        assert!(font.validate_delta_state().is_err());
     }
 }

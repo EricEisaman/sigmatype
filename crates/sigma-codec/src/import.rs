@@ -1,7 +1,7 @@
 //! Import standard existing fonts into the editable SigmaType model.
 
 use sigma_geom::{Contour, Point, PointKind};
-use sigma_model::{Font, Glyph, GlyphId, Meta, Metrics, OutlineKind};
+use sigma_model::{Font, Glyph, GlyphId, Master, MasterId, Meta, Metrics, OutlineKind};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -224,6 +224,8 @@ pub fn import_font(bytes: &[u8], face_index: u32) -> Result<ImportReport, Import
             contours: collector.contours,
             components: Vec::new(),
             anchors: Vec::new(),
+            delta_stacks: Vec::new(),
+            delta_history: Vec::new(),
         });
     }
 
@@ -281,6 +283,7 @@ pub fn import_font(bytes: &[u8], face_index: u32) -> Result<ImportReport, Import
         OutlineKind::Quadratic
     };
 
+    let master_name = style.clone();
     let font = Font {
         meta: Meta {
             family_name: family,
@@ -308,6 +311,13 @@ pub fn import_font(bytes: &[u8], face_index: u32) -> Result<ImportReport, Import
         features: Vec::new(),
         tags: vec!["imported".to_string(), format.to_ascii_lowercase()],
         outline_kind,
+        masters: vec![Master {
+            id: MasterId(0),
+            name: master_name,
+        }],
+        active_master: MasterId(0),
+        next_delta_layer_id: 1,
+        next_delta_history_sequence: 1,
     };
 
     Ok(ImportReport {

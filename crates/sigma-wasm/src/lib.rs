@@ -8,7 +8,10 @@ use sigma_geom::vector::{
     selection_bounds, set_point_kind, transform_points,
 };
 use sigma_geom::{Contour, Point, PointKind};
-use sigma_model::{Font, Glyph, GlyphId};
+use sigma_model::{
+    DeltaHistoryEntry, DeltaKind, DeltaLayer, DeltaStack, Font, Glyph, GlyphId, MasterId,
+    StemMeasurements,
+};
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
@@ -18,12 +21,18 @@ thread_local! {
     static CURRENT_WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 struct Bounds {
     x_min: f64,
     y_min: f64,
     x_max: f64,
     y_max: f64,
+}
+
+#[derive(Serialize)]
+struct MasterSummary {
+    id: u32,
+    name: String,
 }
 
 #[derive(Serialize)]
@@ -42,6 +51,8 @@ struct FontSummary {
     outline_kind: String,
     source_format: String,
     warnings: Vec<String>,
+    active_master: u32,
+    masters: Vec<MasterSummary>,
 }
 
 #[derive(Serialize)]
@@ -62,6 +73,15 @@ struct GlyphDetail {
     #[serde(flatten)]
     summary: GlyphSummary,
     contours: Vec<Contour>,
+    source_contours: Vec<Contour>,
+    transformed_contours: Vec<Contour>,
+    own_contour_count: usize,
+    component_count: usize,
+    active_master: u32,
+    delta_stack: DeltaStack,
+    delta_history: Vec<DeltaHistoryEntry>,
+    stem_before: StemMeasurements,
+    stem_after: StemMeasurements,
 }
 
 fn to_json<T: Serialize>(value: &T) -> String {
@@ -111,12 +131,21 @@ fn font_summary(font: &Font, source_format: String, warnings: Vec<String>) -> Fo
         outline_kind: format!("{:?}", font.outline_kind),
         source_format,
         warnings,
+        active_master: font.active_master.0,
+        masters: font
+            .masters
+            .iter()
+            .map(|master| MasterSummary {
+                id: master.id.0,
+                name: master.name.clone(),
+            })
+            .collect(),
     }
 }
 
-fn glyph_bounds(glyph: &Glyph) -> Option<Bounds> {
+fn glyph_bounds(contours: &[Contour]) -> Option<Bounds> {
     let mut bounds: Option<Bounds> = None;
-    for contour in &glyph.contours {
+    for contour in contours {
         for point in &contour.points {
             bounds = Some(match bounds {
                 None => Bounds {
@@ -137,7 +166,24 @@ fn glyph_bounds(glyph: &Glyph) -> Option<Bounds> {
     bounds
 }
 
-fn glyph_summary(id: u32, glyph: &Glyph) -> GlyphSummary {
+fn union_bounds(left: Option<Bounds>, right: Option<Bounds>) -> Option<Bounds> {
+    match (left, right) {
+        (Some(a), Some(b)) => Some(Bounds {
+            x_min: a.x_min.min(b.x_min),
+            y_min: a.y_min.min(b.y_min),
+            x_max: a.x_max.max(b.x_max),
+            y_max: a.y_max.max(b.y_max),
+        }),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn glyph_summary(font: &Font, id: u32, glyph: &Glyph) -> GlyphSummary {
+    let contours = font
+        .transformed_contours(GlyphId(id), font.active_master)
+        .unwrap_or_else(|_| glyph.contours.clone());
     GlyphSummary {
         id,
         name: glyph.name.clone(),
@@ -149,13 +195,9 @@ fn glyph_summary(id: u32, glyph: &Glyph) -> GlyphSummary {
             .unwrap_or_default(),
         advance: glyph.advance,
         lsb: glyph.lsb,
-        contour_count: glyph.contours.len(),
-        point_count: glyph
-            .contours
-            .iter()
-            .map(|contour| contour.points.len())
-            .sum(),
-        bounds: glyph_bounds(glyph),
+        contour_count: contours.len(),
+        point_count: contours.iter().map(|contour| contour.points.len()).sum(),
+        bounds: glyph_bounds(&contours),
     }
 }
 
@@ -164,9 +206,45 @@ fn glyph_detail_value(font: &Font, id: u32) -> Result<GlyphDetail, String> {
         .glyphs
         .get(id as usize)
         .ok_or_else(|| format!("glyph {id} does not exist"))?;
+    let source_contours = font.source_contours(GlyphId(id))?;
+    let transformed_contours = font.transformed_contours(GlyphId(id), font.active_master)?;
+    let delta_stack = font
+        .delta_stack(GlyphId(id), font.active_master)
+        .cloned()
+        .unwrap_or(DeltaStack {
+            master: font.active_master,
+            layers: Vec::new(),
+            preview_enabled: true,
+        });
+    let contours = if delta_stack.preview_enabled {
+        transformed_contours.clone()
+    } else {
+        source_contours.clone()
+    };
+    let (stem_before, stem_after) =
+        font.delta_stem_measurements(GlyphId(id), font.active_master)?;
+    let mut summary = glyph_summary(font, id, glyph);
+    summary.bounds = union_bounds(
+        glyph_bounds(&source_contours),
+        glyph_bounds(&transformed_contours),
+    );
     Ok(GlyphDetail {
-        summary: glyph_summary(id, glyph),
-        contours: glyph.contours.clone(),
+        summary,
+        contours,
+        source_contours,
+        transformed_contours,
+        own_contour_count: glyph.contours.len(),
+        component_count: glyph.components.len(),
+        active_master: font.active_master.0,
+        delta_stack,
+        delta_history: glyph
+            .delta_history
+            .iter()
+            .filter(|entry| entry.master == font.active_master)
+            .cloned()
+            .collect(),
+        stem_before,
+        stem_after,
     })
 }
 
@@ -294,6 +372,7 @@ pub fn search_glyphs(query: &str, limit: u32) -> String {
             .take(limit)
             .map(|(index, glyph)| {
                 glyph_summary(
+                    font,
                     u32::try_from(index).expect("glyph index exceeds u32"),
                     glyph,
                 )
@@ -516,7 +595,7 @@ mod tests {
     #[test]
     fn api_surface_reports_real_values() {
         assert_eq!(version(), "0.1.0");
-        assert_eq!(project_schema_version(), 1);
+        assert_eq!(project_schema_version(), 2);
         assert_eq!(normalize_tag("#Greek"), "greek");
         assert_eq!(export_extension("WOFF2"), Some("woff2".to_string()));
         assert_eq!(default_font().glyphs[0].name, ".notdef");
@@ -558,6 +637,47 @@ mod tests {
         CURRENT_FONT.with(|cell| *cell.borrow_mut() = None);
         assert_eq!(validation_issue_count(), 0);
     }
+
+    #[test]
+    fn glyph_detail_exposes_delta_stack_and_transformed_contours() {
+        let mut font = default_font();
+        let before = glyph_detail_value(&font, 1).expect("detail before delta");
+        let mut layer = DeltaLayer::new(0, DeltaKind::Condense);
+        layer.scale_x = 0.5;
+        layer.stem_compensation = 0.0;
+        font.add_delta_layer(GlyphId(1), font.active_master, layer)
+            .expect("add delta layer");
+        let after = glyph_detail_value(&font, 1).expect("detail after delta");
+        assert_eq!(after.source_contours, before.source_contours);
+        assert_eq!(after.contours, after.transformed_contours);
+        assert_ne!(after.transformed_contours, before.transformed_contours);
+        font.set_delta_preview(GlyphId(1), font.active_master, false)
+            .expect("disable delta preview");
+        let preview_off = glyph_detail_value(&font, 1).expect("detail preview off");
+        assert_eq!(preview_off.contours, preview_off.source_contours);
+        assert_ne!(
+            preview_off.transformed_contours,
+            preview_off.source_contours
+        );
+        font.set_delta_preview(GlyphId(1), font.active_master, true)
+            .expect("enable delta preview");
+        assert_eq!(after.delta_stack.layers.len(), 1);
+        assert!(after.delta_stack.preview_enabled);
+        assert_eq!(after.delta_history.len(), 1);
+        let summary = font_summary(&font, "test".to_string(), Vec::new());
+        assert_eq!(summary.active_master, 0);
+        assert_eq!(summary.masters.len(), 1);
+        assert_eq!(summary.masters[0].name, "Regular");
+        let params: serde_json::Value = serde_json::from_str(
+            r#"{"kind":"optical_oblique","degrees":12,"horizontal_correction":0.9,"stem_compensation":0.8}"#,
+        )
+        .expect("delta params");
+        let parsed = delta_layer_from_params(&params).expect("parse delta layer");
+        assert_eq!(parsed.kind, DeltaKind::OpticalOblique);
+        assert_eq!(parsed.degrees, 12.0);
+        assert_eq!(parsed.horizontal_correction, 0.9);
+        assert_eq!(parsed.stem_compensation, 0.8);
+    }
 }
 
 #[wasm_bindgen]
@@ -565,11 +685,17 @@ pub fn glyph_diagnostics(id: u32) -> Result<String, JsValue> {
     let font = CURRENT_FONT
         .with(|cell| cell.borrow().clone())
         .unwrap_or_else(default_font);
-    let glyph = font
-        .glyphs
-        .get(id as usize)
-        .ok_or_else(|| JsValue::from_str("glyph id out of range"))?;
-    Ok(to_json(&diagnostics(&glyph.contours)))
+    let preview_enabled = font
+        .delta_stack(GlyphId(id), font.active_master)
+        .map(|stack| stack.preview_enabled)
+        .unwrap_or(true);
+    let contours = if preview_enabled {
+        font.transformed_contours(GlyphId(id), font.active_master)
+    } else {
+        font.source_contours(GlyphId(id))
+    }
+    .map_err(|error| JsValue::from_str(&error))?;
+    Ok(to_json(&diagnostics(&contours)))
 }
 
 fn parse_refs(params: &serde_json::Value, glyph: &Glyph) -> Vec<PointRef> {
@@ -630,7 +756,23 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
         .get_mut(id as usize)
         .ok_or_else(|| JsValue::from_str("glyph id out of range"))?;
     let refs = parse_refs(&params, glyph);
+    if refs
+        .iter()
+        .any(|(contour_index, _)| *contour_index >= glyph.contours.len())
+    {
+        return Err(JsValue::from_str(
+            "component contours are read-only in Vector; edit the component glyph",
+        ));
+    }
     let contour_index = param_usize(&params, "contour", 0);
+    if matches!(op, "reverse" | "set_start" | "set_kind")
+        && contour_index >= glyph.contours.len()
+        && !glyph.components.is_empty()
+    {
+        return Err(JsValue::from_str(
+            "component contours are read-only in Vector; edit the component glyph",
+        ));
+    }
     match op {
         "reverse" => {
             let contour = glyph
@@ -793,6 +935,147 @@ pub fn vector_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue
         _ => return Err(JsValue::from_str("unknown vector op")),
     }
     let detail = glyph_detail_value(&font, id).map_err(|error| JsValue::from_str(&error))?;
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(to_json(&detail))
+}
+
+fn param_u64(params: &serde_json::Value, key: &str, fallback: u64) -> u64 {
+    params
+        .get(key)
+        .and_then(|value| value.as_u64())
+        .unwrap_or(fallback)
+}
+
+fn param_bool(params: &serde_json::Value, key: &str, fallback: bool) -> bool {
+    params
+        .get(key)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(fallback)
+}
+
+fn delta_layer_from_params(params: &serde_json::Value) -> Result<DeltaLayer, String> {
+    let kind_name = param_str(params, "kind");
+    let kind = if kind_name.is_empty() {
+        DeltaKind::Scale
+    } else {
+        DeltaKind::from_name(&kind_name)
+            .ok_or_else(|| format!("unknown delta kind: {kind_name}"))?
+    };
+    let mut layer = DeltaLayer::new(param_u64(params, "id", 0), kind);
+    layer.scale_x = param_f64(params, "scale_x", layer.scale_x);
+    layer.scale_y = param_f64(params, "scale_y", layer.scale_y);
+    layer.degrees = param_f64(params, "degrees", layer.degrees);
+    layer.skew_x_degrees = param_f64(params, "skew_x_degrees", layer.skew_x_degrees);
+    layer.skew_y_degrees = param_f64(params, "skew_y_degrees", layer.skew_y_degrees);
+    layer.stem_compensation = param_f64(params, "stem_compensation", layer.stem_compensation);
+    layer.horizontal_correction =
+        param_f64(params, "horizontal_correction", layer.horizontal_correction);
+    layer.enabled = param_bool(params, "enabled", layer.enabled);
+    layer.validate()?;
+    Ok(layer)
+}
+
+#[wasm_bindgen]
+pub fn add_master(name: &str) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.add_master(name)
+        .map_err(|error| JsValue::from_str(&error))?;
+    let summary = to_json(&font_summary(&font, current_source(), current_warnings()));
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(summary)
+}
+
+#[wasm_bindgen]
+pub fn set_active_master(master: u32) -> Result<String, JsValue> {
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    font.set_active_master(MasterId(master))
+        .map_err(|error| JsValue::from_str(&error))?;
+    let summary = to_json(&font_summary(&font, current_source(), current_warnings()));
+    CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
+    Ok(summary)
+}
+
+#[wasm_bindgen]
+pub fn delta_op(id: u32, op: &str, params_json: &str) -> Result<String, JsValue> {
+    let params: serde_json::Value =
+        serde_json::from_str(params_json).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let mut font = CURRENT_FONT
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(default_font);
+    let master = MasterId(
+        u32::try_from(param_usize(
+            &params,
+            "master",
+            font.active_master.0 as usize,
+        ))
+        .map_err(|_| JsValue::from_str("master id exceeds u32"))?,
+    );
+    let mut return_id = id;
+    match op {
+        "add_layer" => {
+            let layer =
+                delta_layer_from_params(&params).map_err(|error| JsValue::from_str(&error))?;
+            font.add_delta_layer(GlyphId(id), master, layer)
+                .map_err(|error| JsValue::from_str(&error))?;
+        }
+        "update_layer" => {
+            let layer =
+                delta_layer_from_params(&params).map_err(|error| JsValue::from_str(&error))?;
+            if layer.id == 0 {
+                return Err(JsValue::from_str("delta layer id is required"));
+            }
+            font.update_delta_layer(GlyphId(id), master, layer)
+                .map_err(|error| JsValue::from_str(&error))?;
+        }
+        "toggle_layer" => {
+            font.set_delta_layer_enabled(
+                GlyphId(id),
+                master,
+                param_u64(&params, "layer_id", 0),
+                param_bool(&params, "enabled", true),
+            )
+            .map_err(|error| JsValue::from_str(&error))?;
+        }
+        "remove_layer" => {
+            font.remove_delta_layer(GlyphId(id), master, param_u64(&params, "layer_id", 0))
+                .map_err(|error| JsValue::from_str(&error))?;
+        }
+        "set_preview" => {
+            font.set_delta_preview(GlyphId(id), master, param_bool(&params, "enabled", true))
+                .map_err(|error| JsValue::from_str(&error))?;
+        }
+        "copy_to" => {
+            let target = u32::try_from(param_usize(&params, "target", usize::MAX))
+                .map_err(|_| JsValue::from_str("target glyph is required"))?;
+            font.copy_delta_stack(GlyphId(id), GlyphId(target), master)
+                .map_err(|error| JsValue::from_str(&error))?;
+            return_id = target;
+        }
+        "copy_from" => {
+            let source = u32::try_from(param_usize(&params, "source", usize::MAX))
+                .map_err(|_| JsValue::from_str("source glyph is required"))?;
+            font.copy_delta_stack(GlyphId(source), GlyphId(id), master)
+                .map_err(|error| JsValue::from_str(&error))?;
+        }
+        "revert" => {
+            font.revert_delta_stack(GlyphId(id), master)
+                .map_err(|error| JsValue::from_str(&error))?;
+        }
+        "apply" | "bake" => {
+            font.bake_delta_stack(GlyphId(id), master)
+                .map_err(|error| JsValue::from_str(&error))?;
+        }
+        _ => return Err(JsValue::from_str("unknown delta op")),
+    }
+    if master != font.active_master {
+        font.set_active_master(master)
+            .map_err(|error| JsValue::from_str(&error))?;
+    }
+    let detail = glyph_detail_value(&font, return_id).map_err(|error| JsValue::from_str(&error))?;
     CURRENT_FONT.with(|cell| *cell.borrow_mut() = Some(font));
     Ok(to_json(&detail))
 }

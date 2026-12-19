@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod delta;
 pub mod vector;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

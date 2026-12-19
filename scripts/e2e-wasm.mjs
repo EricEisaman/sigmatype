@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import {
   add_ellipse,
   add_glyph,
+  add_master,
   current_font_summary,
   cut_contour,
   default_font_family,
@@ -9,6 +10,7 @@ import {
   encode_default_font,
   export_extension,
   delete_point,
+  delta_op,
   glyph_detail,
   glyph_diagnostics,
   insert_point,
@@ -22,6 +24,7 @@ import {
   project_schema_version,
   reset_font,
   search_glyphs,
+  set_active_master,
   validation_issue_count,
   validation_issues,
   vector_op,
@@ -40,7 +43,7 @@ function assertEqual(actual, expected, label) {
 }
 
 assertEqual(version(), "0.1.0", "version");
-assertEqual(project_schema_version(), 1, "schema version");
+assertEqual(project_schema_version(), 2, "schema version");
 assertEqual(default_font_family(), "Sigma Scholar", "font family");
 assertEqual(default_glyph_count(), 2, "glyph count");
 assertEqual(validation_issue_count(), 0, "validation issues");
@@ -77,6 +80,25 @@ function runVector(id, op, params) {
 }
 function totalPoints(detail) {
   return detail.contours.reduce((sum, contour) => sum + contour.points.length, 0);
+}
+function runDelta(id, op, params) {
+  return JSON.parse(delta_op(id, op, JSON.stringify(params)));
+}
+function contourWidth(contours) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const contour of contours) {
+    for (const point of contour.points) {
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+    }
+  }
+  return maxX - minX;
+}
+function assertClose(actual, expected, tolerance, label) {
+  if (Math.abs(actual - expected) > tolerance) {
+    throw new Error(label + ": expected " + String(expected) + ", got " + String(actual));
+  }
 }
 
 const sigmaDiag = JSON.parse(glyph_diagnostics(1));
@@ -219,6 +241,49 @@ const cffDiagAfter = JSON.parse(glyph_diagnostics(cffSigma.id));
 if (!Array.isArray(cffDiagAfter.tangent_breaks)) {
   throw new Error("CFF sigma diagnostics after vector ops missing tangent breaks");
 }
+const cffDeltaBefore = JSON.parse(glyph_detail(cffSigma.id));
+assertEqual(cffDeltaBefore.delta_stack.layers.length, 0, "CFF Delta starts empty");
+const cffSourceWidth = contourWidth(cffDeltaBefore.source_contours);
+const cffDelta = runDelta(cffSigma.id, "add_layer", {
+  master: 0,
+  kind: "condense",
+  scale_x: 0.8,
+  scale_y: 1,
+  degrees: 0,
+  skew_x_degrees: 0,
+  skew_y_degrees: 0,
+  stem_compensation: 0.85,
+  horizontal_correction: 1,
+  enabled: true,
+});
+assertEqual(cffDelta.delta_stack.layers.length, 1, "CFF Delta layer count");
+assertClose(
+  contourWidth(cffDelta.source_contours),
+  cffSourceWidth,
+  0.001,
+  "CFF Delta source width preserved",
+);
+if (!(contourWidth(cffDelta.transformed_contours) < cffSourceWidth)) {
+  throw new Error("CFF Delta condense did not narrow transformed contours");
+}
+if (!("vertical" in cffDelta.stem_before) || !("horizontal" in cffDelta.stem_after)) {
+  throw new Error("CFF Delta stem measurements missing");
+}
+const cffPreviewOff = runDelta(cffSigma.id, "set_preview", { master: 0, enabled: false });
+assertClose(
+  contourWidth(cffPreviewOff.contours),
+  cffSourceWidth,
+  0.001,
+  "CFF Delta preview off shows source",
+);
+const cffReverted = runDelta(cffSigma.id, "revert", { master: 0 });
+assertEqual(cffReverted.delta_stack.layers.length, 0, "CFF Delta revert clears stack");
+assertClose(
+  contourWidth(cffReverted.source_contours),
+  cffSourceWidth,
+  0.001,
+  "CFF Delta revert source width",
+);
 reset_font();
 assertEqual(
   JSON.parse(current_font_summary()).glyph_count,
@@ -266,6 +331,115 @@ assertEqual(
   123,
   "loaded project moved point x",
 );
+
+const deltaBefore = JSON.parse(glyph_detail(added.id));
+assertEqual(deltaBefore.delta_stack.layers.length, 0, "Delta starts empty");
+assertEqual(loadedSummary.active_master, 0, "Delta active master starts at Regular");
+assertEqual(loadedSummary.masters.length, 1, "Delta master count starts at one");
+const deltaSourceWidth = contourWidth(deltaBefore.source_contours);
+const deltaSourceFirst = deltaBefore.source_contours.at(0).points.at(0);
+const deltaAdded = runDelta(added.id, "add_layer", {
+  master: 0, kind: "condense", scale_x: 0.8, scale_y: 1, degrees: 0,
+  skew_x_degrees: 0, skew_y_degrees: 0, stem_compensation: 0.85,
+  horizontal_correction: 1, enabled: true,
+});
+assertEqual(deltaAdded.delta_stack.layers.length, 1, "Delta layer count");
+assertEqual(deltaAdded.delta_stack.layers.at(0).kind, "Condense", "Delta condense kind");
+assertEqual(deltaAdded.delta_stack.preview_enabled, true, "Delta preview starts on");
+assertClose(contourWidth(deltaAdded.source_contours), deltaSourceWidth, 0.001, "Delta source width preserved");
+if (!(contourWidth(deltaAdded.transformed_contours) < deltaSourceWidth)) {
+  throw new Error("Delta condense did not narrow transformed contours");
+}
+assertClose(contourWidth(deltaAdded.contours), contourWidth(deltaAdded.transformed_contours), 0.001, "Delta preview shows transformed");
+if (!("vertical" in deltaAdded.stem_before) || !("horizontal" in deltaAdded.stem_after)) {
+  throw new Error("Delta stem measurements missing");
+}
+if (!(deltaAdded.delta_history.length >= 1)) {
+  throw new Error("Delta history missing add layer entry");
+}
+const deltaPreviewOff = runDelta(added.id, "set_preview", { master: 0, enabled: false });
+assertClose(contourWidth(deltaPreviewOff.contours), deltaSourceWidth, 0.001, "Delta preview off shows source");
+const deltaPreviewOn = runDelta(added.id, "set_preview", { master: 0, enabled: true });
+assertClose(contourWidth(deltaPreviewOn.contours), contourWidth(deltaPreviewOn.transformed_contours), 0.001, "Delta preview on shows transformed");
+
+const deltaLayerId = deltaAdded.delta_stack.layers.at(0).id;
+const deltaOptical = runDelta(added.id, "update_layer", {
+  master: 0, id: deltaLayerId, kind: "optical_oblique",
+  scale_x: 1, scale_y: 1, degrees: 12,
+  skew_x_degrees: 0, skew_y_degrees: 0,
+  stem_compensation: 0.85, horizontal_correction: 0.9, enabled: true,
+});
+assertEqual(deltaOptical.delta_stack.layers.at(0).kind, "OpticalOblique", "Delta optical oblique kind");
+if (JSON.stringify(deltaOptical.transformed_contours) === JSON.stringify(deltaOptical.source_contours)) {
+  throw new Error("Delta optical oblique did not transform contours");
+}
+const deltaToggledOff = runDelta(added.id, "toggle_layer", {
+  master: 0, layer_id: deltaLayerId, enabled: false,
+});
+assertEqual(deltaToggledOff.delta_stack.layers.at(0).enabled, false, "Delta toggle off");
+assertClose(contourWidth(deltaToggledOff.transformed_contours), deltaSourceWidth, 0.001, "Delta disabled layer width");
+const deltaToggledOn = runDelta(added.id, "toggle_layer", {
+  master: 0, layer_id: deltaLayerId, enabled: true,
+});
+assertEqual(deltaToggledOn.delta_stack.layers.at(0).enabled, true, "Delta toggle on");
+
+const deltaCopiedTo = runDelta(added.id, "copy_to", { master: 0, target: 1 });
+assertEqual(deltaCopiedTo.id, 1, "Delta copy to returns target glyph");
+assertEqual(deltaCopiedTo.delta_stack.layers.length, 1, "Delta copy to layer count");
+const deltaTargetReverted = runDelta(1, "revert", { master: 0 });
+assertEqual(deltaTargetReverted.delta_stack.layers.length, 0, "Delta target revert");
+const deltaCopiedFrom = runDelta(1, "copy_from", { master: 0, source: added.id });
+assertEqual(deltaCopiedFrom.id, 1, "Delta copy from returns glyph");
+assertEqual(deltaCopiedFrom.delta_stack.layers.length, 1, "Delta copy from layer count");
+const deltaApplyWidth = contourWidth(deltaCopiedFrom.transformed_contours);
+const deltaApplied = runDelta(1, "apply", { master: 0 });
+assertEqual(deltaApplied.delta_stack.layers.length, 0, "Delta apply clears stack");
+assertClose(contourWidth(deltaApplied.source_contours), deltaApplyWidth, 1, "Delta apply bakes width");
+
+const expandedSummary = JSON.parse(add_master("Expanded"));
+assertEqual(expandedSummary.masters.length, 2, "Delta master count after add");
+const expandedMaster = expandedSummary.masters.find((master) => master.name === "Expanded");
+if (!expandedMaster) {
+  throw new Error("Expanded master missing after add_master");
+}
+const expandedActive = JSON.parse(set_active_master(expandedMaster.id));
+assertEqual(expandedActive.active_master, expandedMaster.id, "Delta expanded master active");
+const deltaMasterBefore = JSON.parse(glyph_detail(added.id));
+assertEqual(deltaMasterBefore.active_master, expandedMaster.id, "Delta detail active master");
+assertEqual(deltaMasterBefore.delta_stack.layers.length, 0, "Delta stack is per master");
+const deltaExpanded = runDelta(added.id, "add_layer", {
+  master: expandedMaster.id, kind: "expand", scale_x: 1.2, scale_y: 1, degrees: 0,
+  skew_x_degrees: 0, skew_y_degrees: 0, stem_compensation: 0.85,
+  horizontal_correction: 1, enabled: true,
+});
+if (!(contourWidth(deltaExpanded.transformed_contours) > deltaSourceWidth)) {
+  throw new Error("Delta expand did not widen transformed contours");
+}
+const deltaExported = export_current_font("ttf");
+assertEqual(deltaExported.at(0), 0, "Delta exported sfnt byte 0");
+assertEqual(deltaExported.at(1), 1, "Delta exported sfnt byte 1");
+
+const regularActive = JSON.parse(set_active_master(0));
+assertEqual(regularActive.active_master, 0, "Delta Regular master active again");
+const deltaRegular = JSON.parse(glyph_detail(added.id));
+assertEqual(deltaRegular.delta_stack.layers.length, 1, "Delta Regular stack preserved");
+assertEqual(deltaRegular.delta_stack.layers.at(0).kind, "OpticalOblique", "Delta Regular optical preserved");
+const regularExported = export_current_font("ttf");
+let deltaExportDiffers = deltaExported.length !== regularExported.length;
+for (let index = 0; index < Math.min(deltaExported.length, regularExported.length); index += 1) {
+  if (deltaExported.at(index) !== regularExported.at(index)) {
+    deltaExportDiffers = true;
+    break;
+  }
+}
+if (!deltaExportDiffers) {
+  throw new Error("Delta master export did not differ from Regular export");
+}
+const deltaReverted = runDelta(added.id, "revert", { master: 0 });
+assertEqual(deltaReverted.delta_stack.layers.length, 0, "Delta revert clears stack");
+assertEqual(deltaReverted.source_contours.at(0).points.at(0).x, deltaSourceFirst.x, "Delta revert source x");
+assertEqual(deltaReverted.source_contours.at(0).points.at(0).y, deltaSourceFirst.y, "Delta revert source y");
+assertEqual(validation_issue_count(), 0, "validation after Delta proof");
 
 const badSchemaProject = savedProject.slice();
 badSchemaProject[4] = 99;

@@ -1,7 +1,7 @@
 //! SigmaType sigma-export: TTF, OTF, and WOFF2 compilation and font import.
 
 use sigma_geom::{Contour, Point, Winding};
-use sigma_model::Font;
+use sigma_model::{Font, GlyphId};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +34,15 @@ pub fn validate_font(font: &Font) -> Vec<String> {
     if font.glyphs.first().map(|glyph| glyph.name.as_str()) != Some(".notdef") {
         issues.push("first glyph must be .notdef".to_string());
     }
+    let delta_valid = match font.validate_delta_state() {
+        Ok(()) => true,
+        Err(error) => {
+            issues.push(error);
+            false
+        }
+    };
     let mut names = BTreeSet::new();
-    for glyph in &font.glyphs {
+    for (index, glyph) in font.glyphs.iter().enumerate() {
         if !names.insert(glyph.name.as_str()) {
             issues.push(format!("duplicate glyph name: {}", glyph.name));
         }
@@ -50,7 +57,24 @@ pub fn validate_font(font: &Font) -> Vec<String> {
                 ));
             }
         }
-        for contour in &glyph.contours {
+        let contours = if delta_valid {
+            match font.transformed_contours(
+                GlyphId(u32::try_from(index).unwrap_or(u32::MAX)),
+                font.active_master,
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    issues.push(format!(
+                        "glyph {} delta transform failed: {}",
+                        glyph.name, error
+                    ));
+                    Vec::new()
+                }
+            }
+        } else {
+            glyph.contours.clone()
+        };
+        for contour in &contours {
             if !contour.closed && !contour.points.is_empty() {
                 issues.push(format!("glyph {} has an open contour", glyph.name));
             }
@@ -317,10 +341,18 @@ struct ExportGlyph {
 fn prepare_glyphs(font: &Font) -> Result<Vec<ExportGlyph>, String> {
     let mut glyphs = Vec::new();
     for (index, glyph) in font.glyphs.iter().enumerate() {
-        let mut stack = Vec::new();
-        let raw_contours = flattened_contours(font, index, 0, &mut stack)?;
+        let raw_contours = font.transformed_contours(
+            GlyphId(u32::try_from(index).unwrap_or(u32::MAX)),
+            font.active_master,
+        )?;
         let mut contours = Vec::new();
         for contour in &raw_contours {
+            if contour.points.is_empty() {
+                continue;
+            }
+            if !contour.closed {
+                return Err(format!("glyph {} has an open contour", glyph.name));
+            }
             if let Some(converted) = convert_contour(contour, &glyph.name)? {
                 contours.push(converted);
             }
@@ -342,47 +374,6 @@ fn prepare_glyphs(font: &Font) -> Result<Vec<ExportGlyph>, String> {
         });
     }
     Ok(glyphs)
-}
-
-fn flattened_contours(
-    font: &Font,
-    index: usize,
-    depth: usize,
-    stack: &mut Vec<usize>,
-) -> Result<Vec<Contour>, String> {
-    if depth > 8 {
-        return Err("component nesting exceeds depth 8".to_string());
-    }
-    if stack.contains(&index) {
-        return Err(format!("component cycle detected at glyph index {index}"));
-    }
-    let glyph = font
-        .glyphs
-        .get(index)
-        .ok_or_else(|| format!("component glyph index {index} does not exist"))?;
-    stack.push(index);
-    let mut result = Vec::new();
-    for contour in &glyph.contours {
-        if contour.points.is_empty() {
-            continue;
-        }
-        if !contour.closed {
-            return Err(format!("glyph {} has an open contour", glyph.name));
-        }
-        result.push(contour.clone());
-    }
-    for component in &glyph.components {
-        let sub_contours = flattened_contours(font, component.glyph.0 as usize, depth + 1, stack)?;
-        for mut contour in sub_contours {
-            for point in &mut contour.points {
-                point.x = point.x * component.scale_x + component.dx;
-                point.y = point.y * component.scale_y + component.dy;
-            }
-            result.push(contour);
-        }
-    }
-    stack.pop();
-    Ok(result)
 }
 
 fn round_i16(value: f64, label: &str) -> Result<i16, String> {
@@ -1277,6 +1268,30 @@ mod export_tests {
         let bytes = export_ttf(&font).expect("export cubic ttf");
         let face = ttf_parser::Face::parse(&bytes, 0).expect("parse cubic ttf");
         assert_eq!(face.glyph_index('Σ').map(|id| id.0), Some(1));
+    }
+
+    #[test]
+    fn active_master_delta_transform_exports_deterministically() {
+        let mut font = sigma_font();
+        let source = font.source_contours(GlyphId(1)).expect("source contours");
+        let mut layer = sigma_model::DeltaLayer::new(0, sigma_model::DeltaKind::Condense);
+        layer.scale_x = 0.5;
+        layer.stem_compensation = 0.0;
+        font.add_delta_layer(GlyphId(1), font.active_master, layer)
+            .expect("add delta layer");
+        let first = export_ttf(&font).expect("export transformed ttf");
+        let second = export_ttf(&font).expect("export transformed ttf again");
+        assert_eq!(first, second);
+        assert_eq!(
+            font.source_contours(GlyphId(1))
+                .expect("source after export"),
+            source
+        );
+        let face = ttf_parser::Face::parse(&first, 0).expect("parse transformed ttf");
+        let bbox = face
+            .glyph_bounding_box(ttf_parser::GlyphId(1))
+            .expect("sigma bbox");
+        assert_eq!(bbox.x_max - bbox.x_min, 230);
     }
 
     #[test]

@@ -24,12 +24,15 @@ const tools = [
   { name: "export_font_base64", description: "Export real font bytes as base64. Format ttf is supported; other formats return a structured error.", inputSchema: obj({ format: { type: "string" } }) },
   { name: "validate_font", description: "Validation issue count and issue list for the current font.", inputSchema: obj({}) },
   { name: "reset_font", description: "Reset the session to the default Sigma Scholar font.", inputSchema: obj({}) },
+  { name: "add_master", description: "Add a master by name and make it active. Delta stacks are per glyph and per master.", inputSchema: obj({ name: { type: "string" } }, Array.of("name")) },
+  { name: "set_active_master", description: "Set the active master by id. Preview and export use the active master.", inputSchema: obj({ master: { type: "number" } }, Array.of("master")) },
+  { name: "delta_op", description: "Run a non-destructive Delta operation on a glyph: add_layer, update_layer, toggle_layer, remove_layer, set_preview, copy_to, copy_from, apply, or revert. Layer params include kind, scale_x, scale_y, degrees, skew_x_degrees, skew_y_degrees, stem_compensation, horizontal_correction, and enabled.", inputSchema: obj({ id: { type: "number" }, op: { type: "string" }, master: { type: "number" }, params: { type: "object" } }, Array.of("id", "op")) },
 ];
 
 const manifest = {
   name: "sigmatype-agent",
   version: pkg.version,
-  project_schema_version: 1,
+  project_schema_version: 2,
   assets: {
     javascript: "sigma_wasm.js",
     wasm: "sigma_wasm_bg.wasm",

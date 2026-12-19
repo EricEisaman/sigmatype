@@ -1,6 +1,7 @@
 import "./style.css";
 import init, {
   add_glyph,
+  add_master,
   current_font_summary,
   encode_current_font,
   glyph_detail,
@@ -9,6 +10,7 @@ import init, {
   add_ellipse,
   cut_contour,
   delete_point,
+  delta_op,
   glyph_diagnostics,
   insert_point,
   move_point,
@@ -19,6 +21,7 @@ import init, {
   validation_issues,
   reset_font,
   search_glyphs,
+  set_active_master,
   version,
 } from "./wasm-pkg/sigma_wasm.js";
 import { exportFontInWorker, importFontInWorker } from "./font-worker-client";
@@ -37,6 +40,46 @@ interface Bounds {
   y_max: number;
 }
 
+interface MasterSummary {
+  id: number;
+  name: string;
+}
+
+interface DeltaLayer {
+  id: number;
+  kind: string;
+  scale_x: number;
+  scale_y: number;
+  degrees: number;
+  skew_x_degrees: number;
+  skew_y_degrees: number;
+  stem_compensation: number;
+  horizontal_correction: number;
+  enabled: boolean;
+}
+
+interface DeltaStack {
+  master: number;
+  layers: Array<DeltaLayer>;
+  preview_enabled: boolean;
+}
+
+interface StemMeasurements {
+  vertical: number | null;
+  horizontal: number | null;
+  vertical_samples: number;
+  horizontal_samples: number;
+}
+
+interface DeltaHistoryEntry {
+  sequence: number;
+  master: number;
+  action: unknown;
+  layers: Array<DeltaLayer>;
+  stem_before: StemMeasurements;
+  stem_after: StemMeasurements;
+}
+
 interface FontSummary {
   family: string;
   style: string;
@@ -52,6 +95,8 @@ interface FontSummary {
   outline_kind: string;
   source_format: string;
   warnings: Array<string>;
+  active_master: number;
+  masters: Array<MasterSummary>;
 }
 
 interface GlyphSummary {
@@ -79,6 +124,15 @@ interface Contour {
 
 interface GlyphDetail extends GlyphSummary {
   contours: Array<Contour>;
+  source_contours: Array<Contour>;
+  transformed_contours: Array<Contour>;
+  own_contour_count: number;
+  component_count: number;
+  active_master: number;
+  delta_stack: DeltaStack;
+  delta_history: Array<DeltaHistoryEntry>;
+  stem_before: StemMeasurements;
+  stem_after: StemMeasurements;
 }
 
 interface TangentBreak {
@@ -202,6 +256,7 @@ let transformDrag: {
 } | null = null;
 let showComb = false;
 let diagnosticsCache: GlyphDiagnostics | null = null;
+let selectedDeltaLayerId: number | null = null;
 let hoverPoint: PointRef | null = null;
 let dragPoint: (PointRef & { from: FontPoint; moved: boolean }) | null = null;
 let panDrag: { startX: number; startY: number; panX: number; panY: number } | null = null;
@@ -254,6 +309,60 @@ function plural(count: number, singular: string, pluralForm: string): string {
   return count === 1 ? singular : pluralForm;
 }
 
+function deltaEnabledCount(): number {
+  return detail ? detail.delta_stack.layers.filter((layer) => layer.enabled).length : 0;
+}
+
+function deltaPreviewActive(): boolean {
+  return detail !== null && detail.delta_stack.preview_enabled && deltaEnabledCount() > 0;
+}
+
+function guardSourceEdit(action: string): boolean {
+  if (!deltaPreviewActive()) {
+    return false;
+  }
+  setHint(
+    action + " edits source points. Turn Delta preview off to edit the source, "
+      + "or Apply or Revert Delta first.",
+  );
+  return true;
+}
+
+function formatStem(value: number | null): string {
+  return value === null ? "n/a" : value.toFixed(1);
+}
+
+function deltaKindLabel(kind: string): string {
+  if (kind === "Scale" || kind === "scale") return "Scale";
+  if (kind === "Rotate" || kind === "rotate") return "Rotate";
+  if (kind === "Skew" || kind === "skew") return "Skew";
+  if (kind === "Condense" || kind === "condense") return "Condense";
+  if (kind === "Expand" || kind === "expand") return "Expand";
+  if (kind === "OpticalOblique" || kind === "optical_oblique") return "Optical oblique";
+  return kind;
+}
+
+function deltaKindValue(kind: string): string {
+  if (kind === "Scale") return "scale";
+  if (kind === "Rotate") return "rotate";
+  if (kind === "Skew") return "skew";
+  if (kind === "Condense") return "condense";
+  if (kind === "Expand") return "expand";
+  if (kind === "OpticalOblique") return "optical_oblique";
+  return kind;
+}
+
+function deltaActionLabel(action: unknown): string {
+  if (typeof action === "string") {
+    return action;
+  }
+  if (typeof action === "object" && action !== null) {
+    const keys = Object.keys(action);
+    return keys.at(0) ?? "Delta";
+  }
+  return "Delta";
+}
+
 function refreshValidation(): void {
   const count = validation_issue_count();
   setText(
@@ -288,8 +397,14 @@ function updateSelectedInfo(): void {
   if (selectionRefs().length > 1) {
     text += " · " + String(selectionRefs().length) + " points selected";
   }
+  if (detail.delta_stack.layers.length > 0) {
+    text += " · Delta " + String(deltaEnabledCount())
+      + "/" + String(detail.delta_stack.layers.length)
+      + (detail.delta_stack.preview_enabled ? " preview" : " source");
+  }
   setText("selected-glyph-info", text);
   updateVectorPanel();
+  updateDeltaPanel();
 }
 
 function refreshSummary(summaryJson?: string): FontSummary {
@@ -317,6 +432,7 @@ function refreshSummary(summaryJson?: string): FontSummary {
       + " · " + summary.outline_kind + " outlines"
       + " · project " + magic + " " + String(project.length) + " bytes",
   );
+  updateDeltaPanel();
   return summary;
 }
 
@@ -562,7 +678,7 @@ function draw(): void {
         cursorX += Math.round(units * 0.5);
         continue;
       }
-      for (const contour of proof.contours) {
+      for (const contour of proof.transformed_contours) {
         traceContourPath(contour, { x: cursorX, y: textOrigin.y }, mapX, mapY);
       }
       cursorX += proof.advance;
@@ -579,6 +695,29 @@ function draw(): void {
     context.stroke();
     context.fillStyle = "#a5f3fc";
     context.fillText(textProof, mapX(textOrigin.x), mapY(textOrigin.y + ascender + 60));
+  }
+
+  if (deltaEnabledCount() > 0) {
+    const ghost = detail.delta_stack.preview_enabled
+      ? detail.source_contours
+      : detail.transformed_contours;
+    context.beginPath();
+    for (const contour of ghost) {
+      traceContourPath(contour, { x: 0, y: 0 }, mapX, mapY);
+    }
+    context.strokeStyle = detail.delta_stack.preview_enabled
+      ? "rgba(232, 121, 249, 0.65)"
+      : "rgba(34, 211, 238, 0.65)";
+    context.lineWidth = 1.25;
+    context.setLineDash(Array.of(5, 4));
+    context.stroke();
+    context.setLineDash(new Array<number>());
+    context.fillStyle = detail.delta_stack.preview_enabled ? "#f0abfc" : "#67e8f9";
+    context.fillText(
+      detail.delta_stack.preview_enabled ? "source" : "Delta preview off: transformed ghost",
+      mapX(0),
+      mapY(ascender + 42),
+    );
   }
 
   context.beginPath();
@@ -1501,6 +1640,11 @@ async function agentCall(
     if (id !== selectedId) {
       selectGlyph(id);
     }
+    if (deltaPreviewActive()) {
+      throw new Error(
+        "move_point edits source points; turn Delta preview off or Apply or Revert Delta first",
+      );
+    }
     const moved = commitMove(
       numberParam(params, "contour_index"),
       numberParam(params, "point_index"),
@@ -1516,6 +1660,59 @@ async function agentCall(
   }
   if (method === "redo") {
     return redoMove();
+  }
+  if (method === "add_master") {
+    const name = stringParam(params, "name");
+    const added = JSON.parse(add_master(name)) as FontSummary;
+    const master = added.masters.find(
+      (candidate) => candidate.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (master) {
+      activateMaster(master.id, "Master " + master.name + " added and active.");
+      return summary;
+    }
+    return refreshSummary(JSON.stringify(added));
+  }
+  if (method === "set_active_master") {
+    const masterId = numberParam(params, "master");
+    if (!activateMaster(
+      masterId,
+      "Active master " + String(masterId) + ". Delta stacks and export use this master.",
+    )) {
+      throw new Error("set_active_master failed");
+    }
+    return summary;
+  }
+  if (method === "delta_op") {
+    const id = numberParam(params, "id");
+    if (id !== selectedId) {
+      selectGlyph(id);
+    }
+    if (typeof params.master === "number" && summary
+      && params.master !== summary.active_master
+      && !activateMaster(params.master, "Active master " + String(params.master) + ".")) {
+      throw new Error("delta_op master switch failed");
+    }
+    const op = stringParam(params, "op");
+    const deltaParams = typeof params.params === "object" && params.params !== null
+      ? params.params as Record<string, unknown>
+      : {};
+    if (!runDeltaOp(op, deltaParams, "Delta " + op + " applied via agent.")) {
+      throw new Error("delta_op " + op + " failed");
+    }
+    if ((op === "add_layer" || op === "copy_from" || op === "copy_to") && detail) {
+      const layer = detail.delta_stack.layers.at(detail.delta_stack.layers.length - 1);
+      selectedDeltaLayerId = layer ? layer.id : null;
+      if (layer) {
+        populateDeltaFields(layer);
+      }
+      updateDeltaPanel();
+    }
+    if (op === "apply" || op === "revert") {
+      selectedDeltaLayerId = null;
+      updateDeltaPanel();
+    }
+    return detail;
   }
   if (method === "encode_project_base64") {
     return bytesToBase64(encode_current_font());
@@ -1635,6 +1832,14 @@ function setTool(tool: Tool): void {
       : tool === "edit"
         ? "default"
         : "crosshair";
+  const sourceTool = tool === "edit" || tool === "pen" || tool === "ellipse"
+    || tool === "knife" || tool === "scissors";
+  const previewTurnedOff = sourceTool && deltaPreviewActive()
+    && runDeltaOp(
+      "set_preview",
+      { enabled: false },
+      "Delta preview off. Source contours shown; Delta stack preserved.",
+    );
   if (tool === "edit") {
     setHint("Edit: drag blue on-curve or yellow off-curve points. Arrows nudge, Shift arrows move 10.");
   } else if (tool === "pen") {
@@ -1651,6 +1856,10 @@ function setTool(tool: Tool): void {
     setHint("Ellipse: drag a bounding box. Hold Shift for a circle.");
   } else {
     setHint("Hand: drag to pan. Mouse wheel zooms, 0 fits glyph.");
+  }
+  if (previewTurnedOff) {
+    const hint = document.getElementById("tool-hint");
+    setHint("Delta preview off; stack preserved. " + (hint?.textContent ?? ""));
   }
   draw();
 }
@@ -2000,6 +2209,565 @@ function createVectorControlsRest(
   panel.append(hint);
 }
 
+
+function deltaInput(className: string): HTMLInputElement | null {
+  return document.querySelector("." + className) as HTMLInputElement | null;
+}
+
+function deltaFieldValue(className: string, fallback: number): number {
+  const input = deltaInput(className);
+  const value = input ? Number(input.value) : fallback;
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function setDeltaField(className: string, value: number): void {
+  const input = deltaInput(className);
+  if (input) {
+    input.value = String(value);
+  }
+}
+
+function populateDeltaFields(layer: DeltaLayer): void {
+  const kind = document.querySelector(".delta-kind") as HTMLSelectElement | null;
+  if (kind) {
+    kind.value = deltaKindValue(layer.kind);
+  }
+  setDeltaField("delta-scale-x", layer.scale_x);
+  setDeltaField("delta-scale-y", layer.scale_y);
+  setDeltaField("delta-degrees", layer.degrees);
+  setDeltaField("delta-skew-x", layer.skew_x_degrees);
+  setDeltaField("delta-skew-y", layer.skew_y_degrees);
+  setDeltaField("delta-stem-compensation", layer.stem_compensation);
+  setDeltaField("delta-horizontal-correction", layer.horizontal_correction);
+  const enabled = deltaInput("delta-layer-enabled");
+  if (enabled) {
+    enabled.checked = layer.enabled;
+  }
+}
+
+function applyDeltaKindDefaults(kind: string): void {
+  if (kind === "rotate") {
+    setDeltaField("delta-scale-x", 1);
+    setDeltaField("delta-scale-y", 1);
+    setDeltaField("delta-degrees", 10);
+    setDeltaField("delta-skew-x", 0);
+    setDeltaField("delta-skew-y", 0);
+    setDeltaField("delta-stem-compensation", 1);
+    setDeltaField("delta-horizontal-correction", 1);
+  } else if (kind === "skew") {
+    setDeltaField("delta-scale-x", 1);
+    setDeltaField("delta-scale-y", 1);
+    setDeltaField("delta-degrees", 0);
+    setDeltaField("delta-skew-x", 10);
+    setDeltaField("delta-skew-y", 0);
+    setDeltaField("delta-stem-compensation", 0.9);
+    setDeltaField("delta-horizontal-correction", 0.9);
+  } else if (kind === "condense") {
+    setDeltaField("delta-scale-x", 0.8);
+    setDeltaField("delta-scale-y", 1);
+    setDeltaField("delta-degrees", 0);
+    setDeltaField("delta-skew-x", 0);
+    setDeltaField("delta-skew-y", 0);
+    setDeltaField("delta-stem-compensation", 0.85);
+    setDeltaField("delta-horizontal-correction", 1);
+  } else if (kind === "expand") {
+    setDeltaField("delta-scale-x", 1.2);
+    setDeltaField("delta-scale-y", 1);
+    setDeltaField("delta-degrees", 0);
+    setDeltaField("delta-skew-x", 0);
+    setDeltaField("delta-skew-y", 0);
+    setDeltaField("delta-stem-compensation", 0.85);
+    setDeltaField("delta-horizontal-correction", 1);
+  } else if (kind === "optical_oblique") {
+    setDeltaField("delta-scale-x", 1);
+    setDeltaField("delta-scale-y", 1);
+    setDeltaField("delta-degrees", 12);
+    setDeltaField("delta-skew-x", 0);
+    setDeltaField("delta-skew-y", 0);
+    setDeltaField("delta-stem-compensation", 0.85);
+    setDeltaField("delta-horizontal-correction", 0.9);
+  } else {
+    setDeltaField("delta-scale-x", 0.85);
+    setDeltaField("delta-scale-y", 1);
+    setDeltaField("delta-degrees", 0);
+    setDeltaField("delta-skew-x", 0);
+    setDeltaField("delta-skew-y", 0);
+    setDeltaField("delta-stem-compensation", 0.85);
+    setDeltaField("delta-horizontal-correction", 0.85);
+  }
+}
+
+function deltaParamsFromFields(): Record<string, unknown> {
+  const kind = document.querySelector(".delta-kind") as HTMLSelectElement | null;
+  const enabled = deltaInput("delta-layer-enabled");
+  return {
+    kind: kind ? kind.value : "scale",
+    scale_x: deltaFieldValue("delta-scale-x", 1),
+    scale_y: deltaFieldValue("delta-scale-y", 1),
+    degrees: deltaFieldValue("delta-degrees", 0),
+    skew_x_degrees: deltaFieldValue("delta-skew-x", 0),
+    skew_y_degrees: deltaFieldValue("delta-skew-y", 0),
+    stem_compensation: deltaFieldValue("delta-stem-compensation", 1),
+    horizontal_correction: deltaFieldValue("delta-horizontal-correction", 1),
+    enabled: enabled ? enabled.checked : true,
+  };
+}
+
+function runDeltaOp(
+  op: string,
+  params: Record<string, unknown>,
+  hint: string,
+): boolean {
+  params.master = summary ? summary.active_master : detail ? detail.active_master : 0;
+  try {
+    detail = JSON.parse(delta_op(selectedId, op, JSON.stringify(params))) as GlyphDetail;
+    selectedId = detail.id;
+    proofCache.clear();
+    diagnosticsCache = null;
+    refreshSummary();
+    refreshGlyphs(searchInput.value);
+    updateSelectedInfo();
+    if (showComb) {
+      refreshDiagnostics();
+    }
+    setHint(hint);
+    draw();
+    return true;
+  } catch (error) {
+    setHint("Delta " + op + " failed: " + errorMessage(error));
+    updateDeltaPanel();
+    draw();
+    return false;
+  }
+}
+
+function activateMaster(masterId: number, hint: string): boolean {
+  try {
+    const summaryJson = set_active_master(masterId);
+    selectedDeltaLayerId = null;
+    proofCache.clear();
+    diagnosticsCache = null;
+    detail = JSON.parse(glyph_detail(selectedId)) as GlyphDetail;
+    clearSelection();
+    refreshSummary(summaryJson);
+    refreshGlyphs(searchInput.value);
+    updateSelectedInfo();
+    if (showComb) {
+      refreshDiagnostics();
+    }
+    setHint(hint);
+    draw();
+    return true;
+  } catch (error) {
+    setHint("Master switch failed: " + errorMessage(error));
+    updateDeltaPanel();
+    return false;
+  }
+}
+
+function deltaLayerSummary(layer: DeltaLayer): string {
+  const parts = Array.of(
+    "#" + String(layer.id) + " " + deltaKindLabel(layer.kind),
+  );
+  if (layer.kind === "Scale" || layer.kind === "Condense" || layer.kind === "Expand") {
+    parts.push("sx " + layer.scale_x.toFixed(3) + " sy " + layer.scale_y.toFixed(3));
+  }
+  if (layer.kind === "Rotate" || layer.kind === "OpticalOblique") {
+    parts.push(layer.degrees.toFixed(1) + " deg");
+  }
+  if (layer.kind === "Skew") {
+    parts.push(
+      "x " + layer.skew_x_degrees.toFixed(1) + " deg y "
+        + layer.skew_y_degrees.toFixed(1) + " deg",
+    );
+  }
+  parts.push("stem " + layer.stem_compensation.toFixed(2));
+  parts.push("horiz " + layer.horizontal_correction.toFixed(2));
+  parts.push(layer.enabled ? "enabled" : "disabled");
+  return parts.join(" · ");
+}
+
+function updateDeltaPanel(): void {
+  const status = document.querySelector(".delta-status");
+  if (!status) {
+    return;
+  }
+  const masterSelect = document.querySelector(".delta-master") as HTMLSelectElement | null;
+  if (masterSelect && summary) {
+    const signature = summary.masters
+      .map((master) => String(master.id) + ":" + master.name)
+      .join("|");
+    if (masterSelect.dataset.signature !== signature) {
+      masterSelect.replaceChildren();
+      for (const master of summary.masters) {
+        const option = document.createElement("option");
+        option.value = String(master.id);
+        option.textContent = master.name + " (" + String(master.id) + ")";
+        masterSelect.append(option);
+      }
+      masterSelect.dataset.signature = signature;
+    }
+    masterSelect.value = String(summary.active_master);
+  }
+  if (!detail) {
+    status.textContent = "No glyph selected.";
+    return;
+  }
+  if (
+    selectedDeltaLayerId !== null
+    && !detail.delta_stack.layers.some((layer) => layer.id === selectedDeltaLayerId)
+  ) {
+    selectedDeltaLayerId = null;
+  }
+  const masterName = summary?.masters
+    .find((master) => master.id === detail?.active_master)?.name
+    ?? "Master " + String(detail.active_master);
+  const latest = detail.delta_history.at(detail.delta_history.length - 1);
+  status.textContent = masterName
+    + " · own contours " + String(detail.own_contour_count)
+    + " · components " + String(detail.component_count)
+    + " · Delta layers " + String(deltaEnabledCount())
+    + "/" + String(detail.delta_stack.layers.length)
+    + " · preview " + (detail.delta_stack.preview_enabled ? "on" : "off")
+    + " · vertical stem " + formatStem(detail.stem_before.vertical)
+    + " to " + formatStem(detail.stem_after.vertical)
+    + " (" + String(detail.stem_before.vertical_samples) + " samples)"
+    + " · horizontal stem " + formatStem(detail.stem_before.horizontal)
+    + " to " + formatStem(detail.stem_after.horizontal)
+    + " (" + String(detail.stem_before.horizontal_samples) + " samples)"
+    + " · history " + String(detail.delta_history.length)
+    + (latest ? " latest " + deltaActionLabel(latest.action) : "");
+  const preview = deltaInput("delta-preview");
+  if (preview) {
+    preview.checked = detail.delta_stack.preview_enabled;
+    preview.disabled = detail.delta_stack.layers.length === 0;
+  }
+  const update = document.querySelector(".delta-update") as HTMLButtonElement | null;
+  if (update) {
+    update.disabled = selectedDeltaLayerId === null;
+  }
+  for (const className of Array.of("delta-apply", "delta-revert")) {
+    const button = document.querySelector("." + className) as HTMLButtonElement | null;
+    if (button) {
+      button.disabled = detail.delta_stack.layers.length === 0;
+    }
+  }
+  const list = document.querySelector(".delta-stack-list") as HTMLDivElement | null;
+  if (!list) {
+    return;
+  }
+  list.replaceChildren();
+  if (detail.delta_stack.layers.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "tool-hint";
+    empty.textContent = "No Delta layers for this glyph in the active master. Source contours are unchanged.";
+    list.append(empty);
+    return;
+  }
+  for (const layer of detail.delta_stack.layers) {
+    const row = document.createElement("div");
+    row.className = layer.id === selectedDeltaLayerId
+      ? "delta-layer-row active"
+      : "delta-layer-row";
+    const text = document.createElement("span");
+    text.className = "delta-layer-text";
+    text.textContent = deltaLayerSummary(layer);
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "tool-button vector-button delta-layer-select";
+    select.dataset.layerId = String(layer.id);
+    select.textContent = "Select";
+    select.addEventListener("click", () => {
+      selectedDeltaLayerId = layer.id;
+      populateDeltaFields(layer);
+      updateDeltaPanel();
+      setHint("Selected Delta layer " + deltaLayerSummary(layer) + ".");
+    });
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "tool-button vector-button delta-layer-toggle";
+    toggle.dataset.layerId = String(layer.id);
+    toggle.textContent = layer.enabled ? "Disable" : "Enable";
+    toggle.addEventListener("click", () => {
+      runDeltaOp(
+        "toggle_layer",
+        { layer_id: layer.id, enabled: !layer.enabled },
+        "Delta layer " + String(layer.id) + (layer.enabled ? " disabled." : " enabled."),
+      );
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "tool-button vector-button delta-layer-remove";
+    remove.dataset.layerId = String(layer.id);
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => {
+      if (runDeltaOp(
+        "remove_layer",
+        { layer_id: layer.id },
+        "Delta layer " + String(layer.id) + " removed. Source contours unchanged.",
+      ) && selectedDeltaLayerId === layer.id) {
+        selectedDeltaLayerId = null;
+        updateDeltaPanel();
+      }
+    });
+    row.append(text, select, toggle, remove);
+    list.append(row);
+  }
+}
+
+function createDeltaControls(panel: HTMLDivElement): void {
+  const status = document.createElement("span");
+  status.className = "tool-hint delta-status";
+  status.textContent = "Delta status loading.";
+  panel.append(status);
+  const row = (labelText: string): HTMLDivElement => {
+    const div = document.createElement("div");
+    div.className = "vector-row delta-row";
+    const label = document.createElement("span");
+    label.className = "vector-row-label";
+    label.textContent = labelText;
+    div.append(label);
+    panel.append(div);
+    return div;
+  };
+  const button = (
+    parent: HTMLDivElement,
+    label: string,
+    className: string,
+    action: () => void,
+  ): HTMLButtonElement => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tool-button vector-button " + className;
+    btn.textContent = label;
+    btn.addEventListener("click", action);
+    parent.append(btn);
+    return btn;
+  };
+  const numberField = (
+    parent: HTMLDivElement,
+    label: string,
+    className: string,
+    value: string,
+  ): void => {
+    const wrap = document.createElement("label");
+    wrap.className = "vector-field";
+    const text = document.createElement("span");
+    text.textContent = label;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = "any";
+    input.className = className;
+    input.value = value;
+    wrap.append(text, input);
+    parent.append(wrap);
+  };
+
+  const masterRow = row("Master");
+  const masterSelect = document.createElement("select");
+  masterSelect.className = "delta-master";
+  masterSelect.setAttribute("aria-label", "Active master");
+  masterSelect.addEventListener("change", () => {
+    const masterId = Number(masterSelect.value);
+    const master = summary?.masters.find((candidate) => candidate.id === masterId);
+    activateMaster(
+      masterId,
+      "Active master " + (master ? master.name : String(masterId))
+        + ". Delta stacks and export use this master.",
+    );
+  });
+  masterRow.append(masterSelect);
+  const newMaster = document.createElement("input");
+  newMaster.type = "text";
+  newMaster.className = "delta-new-master";
+  newMaster.placeholder = "New master";
+  newMaster.setAttribute("aria-label", "New master name");
+  masterRow.append(newMaster);
+  button(masterRow, "Add master", "delta-add-master", () => {
+    const name = newMaster.value.trim();
+    if (!name) {
+      setHint("Type a master name before Add master.");
+      return;
+    }
+    try {
+      const added = JSON.parse(add_master(name)) as FontSummary;
+      const master = added.masters.find(
+        (candidate) => candidate.name.toLowerCase() === name.toLowerCase(),
+      );
+      newMaster.value = "";
+      if (master) {
+        activateMaster(master.id, "Master " + master.name + " added and active.");
+      } else {
+        refreshSummary(JSON.stringify(added));
+        setHint("Master " + name + " added.");
+      }
+    } catch (error) {
+      setHint("Add master failed: " + errorMessage(error));
+    }
+  });
+
+  const layerRow = row("Layer");
+  const kind = document.createElement("select");
+  kind.className = "delta-kind";
+  kind.setAttribute("aria-label", "Delta kind");
+  for (const pair of Array.of(
+    Array.of("scale", "Scale"),
+    Array.of("condense", "Condense"),
+    Array.of("expand", "Expand"),
+    Array.of("rotate", "Rotate"),
+    Array.of("skew", "Skew"),
+    Array.of("optical_oblique", "Optical oblique"),
+  )) {
+    const option = document.createElement("option");
+    option.value = pair.at(0) ?? "scale";
+    option.textContent = pair.at(1) ?? "Scale";
+    kind.append(option);
+  }
+  kind.addEventListener("change", () => {
+    applyDeltaKindDefaults(kind.value);
+    setHint("Delta kind " + deltaKindLabel(kind.value) + " defaults loaded.");
+  });
+  layerRow.append(kind);
+  numberField(layerRow, "scale x", "delta-scale-x", "0.85");
+  numberField(layerRow, "scale y", "delta-scale-y", "1");
+  numberField(layerRow, "degrees", "delta-degrees", "0");
+  numberField(layerRow, "skew x", "delta-skew-x", "0");
+  numberField(layerRow, "skew y", "delta-skew-y", "0");
+  numberField(layerRow, "stem comp", "delta-stem-compensation", "0.85");
+  numberField(layerRow, "horiz corr", "delta-horizontal-correction", "0.85");
+  const enabledLabel = document.createElement("label");
+  enabledLabel.className = "vector-field";
+  const enabledText = document.createElement("span");
+  enabledText.textContent = "enabled";
+  const enabled = document.createElement("input");
+  enabled.type = "checkbox";
+  enabled.className = "delta-layer-enabled";
+  enabled.checked = true;
+  enabledLabel.append(enabledText, enabled);
+  layerRow.append(enabledLabel);
+
+  const actionRow = row("Actions");
+  button(actionRow, "Add layer", "delta-add-layer", () => {
+    if (runDeltaOp(
+      "add_layer",
+      deltaParamsFromFields(),
+      "Delta layer added. Source contours preserved; preview shows transformed output.",
+    ) && detail) {
+      const layer = detail.delta_stack.layers.at(detail.delta_stack.layers.length - 1);
+      selectedDeltaLayerId = layer ? layer.id : null;
+      if (layer) {
+        populateDeltaFields(layer);
+      }
+      updateDeltaPanel();
+    }
+  });
+  button(actionRow, "Update selected", "delta-update", () => {
+    if (selectedDeltaLayerId === null) {
+      setHint("Select a Delta layer before Update selected.");
+      return;
+    }
+    const params = deltaParamsFromFields();
+    params.id = selectedDeltaLayerId;
+    runDeltaOp("update_layer", params, "Delta layer updated. Source contours preserved.");
+  });
+  const previewLabel = document.createElement("label");
+  previewLabel.className = "vector-field";
+  const previewText = document.createElement("span");
+  previewText.textContent = "Preview";
+  const preview = document.createElement("input");
+  preview.type = "checkbox";
+  preview.className = "delta-preview";
+  preview.checked = true;
+  preview.addEventListener("change", () => {
+    runDeltaOp(
+      "set_preview",
+      { enabled: preview.checked },
+      preview.checked
+        ? "Delta preview on. Transformed contours shown with source ghost."
+        : "Delta preview off. Source contours shown with transformed ghost; export still uses Delta.",
+    );
+  });
+  previewLabel.append(previewText, preview);
+  actionRow.append(previewLabel);
+  button(actionRow, "Apply Delta", "delta-apply", () => {
+    const components = detail ? detail.component_count : 0;
+    if (runDeltaOp(
+      "apply",
+      {},
+      components > 0
+        ? "Delta applied. Resolved transformed contours baked into source and components cleared."
+        : "Delta applied. Transformed contours baked into source; stack cleared.",
+    )) {
+      selectedDeltaLayerId = null;
+      updateDeltaPanel();
+    }
+  });
+  button(actionRow, "Revert Delta", "delta-revert", () => {
+    if (runDeltaOp(
+      "revert",
+      {},
+      "Delta reverted. Stack cleared; source contours unchanged.",
+    )) {
+      selectedDeltaLayerId = null;
+      updateDeltaPanel();
+    }
+  });
+
+  const copyRow = row("Copy");
+  numberField(copyRow, "glyph id", "delta-copy-glyph", "2");
+  const copyGlyphId = (): number | null => {
+    const value = Math.round(deltaFieldValue("delta-copy-glyph", -1));
+    if (!Number.isFinite(value) || value < 0) {
+      setHint("Type a valid glyph id for Delta copy.");
+      return null;
+    }
+    return value;
+  };
+  button(copyRow, "Copy to glyph", "delta-copy-to", () => {
+    const target = copyGlyphId();
+    if (target === null) {
+      return;
+    }
+    if (runDeltaOp(
+      "copy_to",
+      { target },
+      "Delta stack copied to glyph " + String(target) + ".",
+    ) && detail) {
+      clearSelection();
+      const layer = detail.delta_stack.layers.at(detail.delta_stack.layers.length - 1);
+      selectedDeltaLayerId = layer ? layer.id : null;
+      updateSelectedInfo();
+      draw();
+    }
+  });
+  button(copyRow, "Copy from glyph", "delta-copy-from", () => {
+    const source = copyGlyphId();
+    if (source === null) {
+      return;
+    }
+    if (runDeltaOp(
+      "copy_from",
+      { source },
+      "Delta stack copied from glyph " + String(source) + ".",
+    ) && detail) {
+      const layer = detail.delta_stack.layers.at(detail.delta_stack.layers.length - 1);
+      selectedDeltaLayerId = layer ? layer.id : null;
+      updateDeltaPanel();
+    }
+  });
+
+  const list = document.createElement("div");
+  list.className = "delta-stack-list";
+  panel.append(list);
+  const hint = document.createElement("span");
+  hint.className = "tool-hint";
+  hint.textContent = "Delta is non-destructive per glyph and master. "
+    + "Stem compensation 0 keeps stem width, 1 applies the full transform to stems. "
+    + "Turn preview off to edit source points. Export uses the active master transformed contours.";
+  panel.append(hint);
+  updateDeltaPanel();
+}
+
 function setEditorTab(tab: string): void {
   document.querySelectorAll<HTMLButtonElement>(".editor-tab").forEach((button) => {
     button.classList.toggle("active", button.dataset.tab === tab);
@@ -2026,6 +2794,7 @@ function createEditorTabs(): void {
   const specs = Array.of(
     { id: "tools", label: "Tools" },
     { id: "vector", label: "Vector" },
+    { id: "delta", label: "Delta" },
     { id: "backdrop", label: "Backdrop" },
     { id: "workflow", label: "Workflow" },
     { id: "export", label: "Export" },
@@ -2059,6 +2828,7 @@ function createEditorTabs(): void {
   const publishPanel = panelById.get("publish");
   const toolsPanel = panelById.get("tools");
   const vectorPanel = panelById.get("vector");
+  const deltaPanel = panelById.get("delta");
   const backdropPanel = panelById.get("backdrop");
   const viewPanel = panelById.get("view");
   if (workflow && workflowPanel) workflowPanel.append(workflow);
@@ -2071,6 +2841,11 @@ function createEditorTabs(): void {
     vectorPanel.className = "editor-tab-panel vector-controls";
     createVectorControls(vectorPanel);
     updateVectorPanel();
+  }
+  if (deltaPanel) {
+    deltaPanel.className = "editor-tab-panel delta-controls";
+    createDeltaControls(deltaPanel);
+    updateDeltaPanel();
   }
   if (viewPanel) {
     viewPanel.className = "editor-tab-panel view-controls";
@@ -2765,6 +3540,9 @@ function runVectorOpWithRefs(
   hint: string,
   clearAfter = false,
 ): boolean {
+  if (guardSourceEdit("Vector operation")) {
+    return false;
+  }
   params.points = refs.map((ref) => Array.of(ref.contourIndex, ref.pointIndex));
   try {
     applyDetail(vector_op(selectedId, op, JSON.stringify(params)), hint);
@@ -2864,6 +3642,9 @@ function handleAt(event: PointerEvent): string | null {
 }
 
 function commitPen(): void {
+  if (guardSourceEdit("Pen contour")) {
+    return;
+  }
   const points = penPoints.filter((point, index) => {
     const previous = penPoints.at(index - 1);
     return index === 0 || !previous || previous.x !== point.x || previous.y !== point.y;
@@ -2890,6 +3671,11 @@ function commitPen(): void {
 }
 
 function commitEllipse(): void {
+  if (guardSourceEdit("Ellipse contour")) {
+    ellipseDrag = null;
+    draw();
+    return;
+  }
   if (!ellipseDrag) {
     return;
   }
@@ -2929,6 +3715,12 @@ function commitMove(
   if (!detail) {
     return null;
   }
+  if (guardSourceEdit("Move point")) {
+    detail = JSON.parse(glyph_detail(selectedId)) as GlyphDetail;
+    updateSelectedInfo();
+    draw();
+    return null;
+  }
   const point = detail.contours.at(contourIndex)?.points.at(pointIndex);
   if (!point) {
     throw new Error("point does not exist");
@@ -2966,6 +3758,9 @@ function applyMoveCommand(command: MoveCommand, target: FontPoint): GlyphDetail 
 }
 
 function undoMove(): GlyphDetail | null {
+  if (guardSourceEdit("Undo")) {
+    return detail;
+  }
   const command = undoStack.pop();
   if (!command) {
     setHint("Nothing to undo.");
@@ -2978,6 +3773,9 @@ function undoMove(): GlyphDetail | null {
 }
 
 function redoMove(): GlyphDetail | null {
+  if (guardSourceEdit("Redo")) {
+    return detail;
+  }
   const command = redoStack.pop();
   if (!command) {
     setHint("Nothing to redo.");
@@ -3023,6 +3821,14 @@ canvas.addEventListener("pointerdown", (event: PointerEvent) => {
   if (activeTool === "measure") {
     measureStart = screenToFont(event.clientX, event.clientY);
     measureEnd = measureStart;
+    draw();
+    return;
+  }
+  if (
+    (activeTool === "pen" || activeTool === "ellipse"
+      || activeTool === "knife" || activeTool === "scissors")
+    && guardSourceEdit("This tool")
+  ) {
     draw();
     return;
   }
@@ -3117,6 +3923,10 @@ canvas.addEventListener("pointerdown", (event: PointerEvent) => {
   const position = screenToFont(event.clientX, event.clientY);
   const handle = handleAt(event);
   if (handle) {
+    if (guardSourceEdit("Transform selection")) {
+      draw();
+      return;
+    }
     const bounds = selectionBoundsTs();
     if (bounds) {
       transformDrag = { handle, start: position, current: position, bounds };
@@ -3143,8 +3953,10 @@ canvas.addEventListener("pointerdown", (event: PointerEvent) => {
     }
     selectedPoint = hit;
     const point = detail.contours.at(hit.contourIndex)?.points.at(hit.pointIndex);
-    if (point) {
+    if (point && !deltaPreviewActive()) {
       dragPoint = { ...hit, from: { x: point.x, y: point.y }, moved: false };
+    } else if (point) {
+      guardSourceEdit("Drag point");
     }
   } else if (backdrop && backdrop.visible && !backdrop.locked && event.altKey) {
     backdropDrag = {
@@ -3158,7 +3970,9 @@ canvas.addEventListener("pointerdown", (event: PointerEvent) => {
     if (bounds && selectionRefs().length > 1
       && position.x >= bounds.xMin && position.x <= bounds.xMax
       && position.y >= bounds.yMin && position.y <= bounds.yMax) {
-      transformDrag = { handle: "move", start: position, current: position, bounds };
+      if (!guardSourceEdit("Move selection")) {
+        transformDrag = { handle: "move", start: position, current: position, bounds };
+      }
     } else {
       marqueeDrag = { start: position, current: position, additive: event.shiftKey };
     }
